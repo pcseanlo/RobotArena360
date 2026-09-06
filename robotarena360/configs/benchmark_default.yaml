@@ -13,7 +13,7 @@ run:
   name: generic-home-1200          # results/<run.name>/<policy.name>/
   output_root: ./results
   episodes: 4
-  max_steps: 120                  # executed policy actions per episode
+  max_steps: 1200                  # executed policy actions per episode
   seed: 0                          # informational; the policy server owns its own seed
   scenes_file: scenes/droid_benchmark.yaml
   scenes: null                     # explicit list overrides scenes_file (also --scenes)

@@ -84,7 +84,7 @@ was stale. The values above are what reached the evaluator.
 
 ## Outputs
 
-`<output_root>/<run.name>/<policy>/<scene>_<timestamp>_<policy>_<config>/` holds, per
+`<output_root>/<run.name>/<policy>/<scene>_<timestamp>_<model>[_<pi profile>]/` holds, per
 episode: `*_main.mp4`, `*_wrist.mp4`, `*_gripper_composite.mp4`, `*_sim_stats.npz`,
 `*_sim_stats_contact_summary.json`; the run folder also gets `object_material_manifest.json`,
 and `ra360` adds `merged_config_<stamp>.yaml` and `argv_<stamp>.txt`.

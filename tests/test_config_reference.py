@@ -197,7 +197,7 @@ def test_overrides_and_bool_negation(fake_assets, monkeypatch):
 
 def test_visual_profile_switch(fake_assets, monkeypatch):
     monkeypatch.setenv("ROBOTARENA360_ASSETS", fake_assets)
-    cfg = ra_config.load_config(policy="gr00t", overrides=["render.visual_profile=current"])
+    cfg = ra_config.load_config(policy="gr00t", overrides=["render.visual_profile=legacy_flat"])
     got = _as_dict(ra_config.build_argv(cfg, "droid2", REC_DIR, fake_assets))
     assert _norm(got["--nyx-env-brightness"]) == [1.0]
     assert got["--nyx-spp"] == ["32"]

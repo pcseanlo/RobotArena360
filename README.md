@@ -65,7 +65,7 @@ policy actions per episode. Layers merge in this order, later wins:
 
 ```
 configs/benchmark_default.yaml
-  < configs/visual/<render.visual_profile>.yaml     # photoreal | current
+  < configs/visual/<render.visual_profile>.yaml     # photoreal | legacy_flat
   < configs/policies/<policy>.yaml                  # port, gripper handling, policy-specific flags
   < --config my_experiment.yaml                     # any subset of keys
   < --set section.key=value                         # repeatable
@@ -80,7 +80,7 @@ code. Common experiments:
 ra360 run --policy pi05 --set physics.arm_gain_profile=pi-sysid --run-name pi-kpkd
 ra360 run --policy gr00t --set render.shadow.mode=gaussian-gbuffer --run-name gbuffer
 ra360 run --policy gr00t --set physics.droid_reset_profile=recorded
-ra360 run --policy gr00t --set render.visual_profile=current
+ra360 run --policy gr00t --set render.visual_profile=legacy_flat
 ra360 show-config --policy molmoact2
 ```
 

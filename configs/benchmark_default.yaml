@@ -60,7 +60,7 @@ physics:
 render:
   splat_backend: nyx
   render_cadence: action           # render once per policy action; physics stays at 50 Hz
-  visual_profile: photoreal        # configs/visual/<name>.yaml
+  visual_profile: photoreal        # configs/visual/<name>.yaml: photoreal | legacy_flat
   wrist_camera_profile: cloak-droid-mean
   shadow:
     mode: native-catcher

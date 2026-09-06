@@ -1,4 +1,5 @@
-# Nyx foreground lighting profile "current": the pre-photoreal flat look, kept for A/B and
+# Nyx foreground lighting profile "legacy_flat": the pre-photoreal flat look (constant white dome,
+# 32 spp), kept for A/B and
 # for re-scoring older recordings. Only the keys that differ from photoreal change.
 nyx:
   env_brightness: 1.0

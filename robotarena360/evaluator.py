@@ -3713,7 +3713,7 @@ def build_robot(
     *,
     franka_initial_arm_q: np.ndarray | None = None,
     gripper_collision_profile: str = "high-fidelity-eef",
-    arm_gain_profile: str = "auto",
+    arm_gain_profile: str = "stock",
     arm_kp_scale: float = 1.0,
     arm_kd_scale: float = 1.0,
     franka_file_override: str | None = None,
@@ -5454,9 +5454,10 @@ def main(argv: list[str] | None = None):
     parser.add_argument(
         "--arm-gain-profile",
         choices=["auto", *FRANKA_ARM_GAIN_PROFILES],
-        default="auto",
-        help="Named Franka gain calibration. auto uses a validated shared-sysid-v2 "
-             "artifact when present, otherwise preserves the legacy Pi/non-Pi selection.",
+        default="stock",
+        help="Named Franka gain calibration (default: stock, the benchmark setting). "
+             "auto selects a validated shared-sysid-v2 artifact when present, otherwise "
+             "the legacy Pi/non-Pi SysID selection.",
     )
     parser.add_argument(
         "--arm-kp-scale",
@@ -7915,7 +7916,14 @@ def main(argv: list[str] | None = None):
             tag = args.scene_name or "scene"
             from datetime import datetime
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            rec_dir_timestamped = os.path.join(rec_dir, f'{tag}_{timestamp}_{args.model}_{args.pi_droid_profile if args.model == "pi" else "default"}')
+            # Episode folder: <scene>_<timestamp>_<model>[_<pi profile>]. The pi adapter
+            # serves several checkpoints, so its profile disambiguates; other models
+            # carry no suffix (the old "_default" tag named nothing and was confused
+            # with the "default" gain variant).
+            episode_tag = f"{tag}_{timestamp}_{args.model}"
+            if args.model == "pi":
+                episode_tag = f"{episode_tag}_{args.pi_droid_profile}"
+            rec_dir_timestamped = os.path.join(rec_dir, episode_tag)
             os.makedirs(rec_dir_timestamped, exist_ok=True)
             stem = os.path.join(rec_dir_timestamped, f"{tag}_{timestamp}_{args.robot}_ep{ep:02d}_{args.model}_{outcome}")
             main_recording_path = f"{stem}_main.mp4"

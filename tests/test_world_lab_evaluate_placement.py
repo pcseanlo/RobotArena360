@@ -535,8 +535,14 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             pi_cfg["robot"].gripper.default_geoms_sol_params,
             {".*pad": self.evaluator.DROID_OBJECT_SOL_PARAMS},
         )
-        self.assertEqual(pi_cfg["robot"].arm.default_dofs_kp["joint1"], 624.04)
-        self.assertEqual(non_pi_cfg["robot"].arm.default_dofs_kp["joint1"], 2717.31)
+        # The benchmark default is the stock Franka gain profile for every policy;
+        # the SysID profiles remain selectable through --arm-gain-profile.
+        self.assertEqual(pi_cfg["robot"].arm.default_dofs_kp["joint1"], 4500.0)
+        self.assertEqual(non_pi_cfg["robot"].arm.default_dofs_kp["joint1"], 4500.0)
+        pi_sysid_cfg = self.evaluator.build_robot("franka", "pi", arm_gain_profile="pi-sysid")
+        non_pi_sysid_cfg = self.evaluator.build_robot("franka", "gr00t", arm_gain_profile="non-pi-sysid")
+        self.assertEqual(pi_sysid_cfg["robot"].arm.default_dofs_kp["joint1"], 624.04)
+        self.assertEqual(non_pi_sysid_cfg["robot"].arm.default_dofs_kp["joint1"], 2717.31)
         self.assertEqual(pi_cfg["gripper_entity"], "gripper")
         self.assertEqual(pi_cfg["ee_link"], "attachment")
 

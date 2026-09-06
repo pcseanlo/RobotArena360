@@ -196,7 +196,7 @@ foreground with a 2x supersampled geometric coverage matte. Use
 `NYX_FOREGROUND_MATTE=hard` for integer segmentation or `spill-reject` plus
 `NYX_COMPOSITE_FOREGROUND_FEATHER=1` to reproduce the old RGB heuristic.
 `NYX_KEY_LIGHT_TYPE=point` remains the validated default; `area` enables the SDK
-area-light A/B without changing the fallback. Set `VISUAL_PROFILE=current` to recover the previous
+area-light A/B without changing the fallback. Set `render.visual_profile: legacy_flat` (formerly `VISUAL_PROFILE=current`) to recover the previous
 lighting values, or `SPLAT_PLY_NAME=gaussian.ply` to disable trimmed splats.
 Native-catcher shadow extraction extrapolates receiver luminance at polygon
 boundaries and fades visibility to neutral there, so the footprint cannot

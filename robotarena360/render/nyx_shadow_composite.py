@@ -1636,6 +1636,16 @@ class NyxReceiverShadowCompositor:
     def install(self) -> None:
         self._original_render_rgb = self.camera.render_rgb
 
+        # Eden's streaming recorder captures inside ``Camera.render_rgb`` (``_record_frame``),
+        # i.e. the raw Nyx frame with the receiver proxy visible, before this wrapper runs.
+        # Suppress that capture and hand the recorder the composited frame instead, so the
+        # video matches what the policy sees. The pre-streaming Eden API (a
+        # ``_recording_frames`` list) is handled further down by overwriting the last entry.
+        self._original_record_frame: Callable[..., Any] | None = None
+        if hasattr(self.camera, "_recording") and hasattr(self.camera, "_record_frame"):
+            self._original_record_frame = self.camera._record_frame
+            self.camera._record_frame = lambda rgb, *, may_alias=False: None
+
         def render_rgb(camera_self: Any) -> Any:
             started = time.perf_counter()
             assert self._original_render_rgb is not None
@@ -1676,7 +1686,11 @@ class NyxReceiverShadowCompositor:
                     )
             else:
                 composited = self.compose(rgb, receiver_mask=mask)
-            if getattr(camera_self, "_uses_sensor_backend", False):
+            if self._original_record_frame is not None:
+                # Streaming recorder: record the composited frame (raw capture suppressed above).
+                # may_alias=True makes the recorder copy it, since the compositor reuses buffers.
+                self._original_record_frame(composited, may_alias=True)
+            elif getattr(camera_self, "_uses_sensor_backend", False):
                 frames = getattr(camera_self, "_recording_frames", None)
                 if getattr(camera_self, "_is_recording", False) and frames:
                     frames[-1] = _as_numpy_rgb(composited)[0].clip(0, 255).astype(np.uint8)

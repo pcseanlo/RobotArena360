@@ -24,8 +24,9 @@ RobotArena360_assets/
 configs/local.yaml
 robotarena360/configs/local.yaml
 
-# Editor / tooling
-.claude/
+# Editor / tooling (Claude Code skills under .claude/skills/ are versioned, like Eden)
+.claude/*
+!.claude/skills/
 .vscode/
 .idea/
 *.swp

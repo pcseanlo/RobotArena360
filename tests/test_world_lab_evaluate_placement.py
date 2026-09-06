@@ -54,7 +54,7 @@ def _install_sim_stubs() -> None:
 
     stub_attrs = {
         "eden.envs.splat": ["SplatRLEnvBase"],
-        "eden.utils.configs": ["EdenRLConfig"],
+        "eden.utils.configs": ["EdenNyxSplatConfig", "EdenSplatRLConfig"],
         "eden.options.envs": ["EnvOptions"],
         "eden.options.camera": ["CameraOptions", "CamerasOptions"],
         "eden.options.entities": ["EntityOptions", "PlaneOptions", "BoxOptions"],
@@ -682,7 +682,6 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             background="background",
             robot="robot",
             plane="plane",
-            splat_options="splat",
             scene_objects={"object": "object"},
             operation_surface_entities={"surface": "surface"},
             render_receiver_entities={"receiver": "receiver"},
@@ -695,7 +694,6 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             [
                 "background",
                 "plane",
-                "splat_options",
                 "object",
                 "surface",
                 "receiver",

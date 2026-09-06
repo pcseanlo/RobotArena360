@@ -53,7 +53,7 @@ from robotarena360.control.pi_droid_control import (  # noqa: F401  (re-exported
 
 import eden as en
 from eden.envs.splat import SplatRLEnvBase
-from eden.utils.configs import EdenRLConfig
+from eden.utils.configs import EdenNyxSplatConfig, EdenSplatRLConfig
 from eden.options.camera import CameraOptions, CamerasOptions
 from eden.options.entities import EntityOptions, PlaneOptions
 from eden.options.splat import PCDOptions
@@ -4017,7 +4017,6 @@ def assemble_scene_kwargs(
     background,
     robot,
     plane,
-    splat_options,
     scene_objects: dict,
     operation_surface_entities: dict,
     render_receiver_entities: dict,
@@ -4032,7 +4031,7 @@ def assemble_scene_kwargs(
     already in the queue. Putting the robot last among root entities therefore
     makes an expanded Droid ``robot -> gripper`` chain consecutive.
     """
-    reserved_names = {"background", "plane", "splat_options", "robot", "gripper", "attachments_dict"}
+    reserved_names = {"background", "plane", "robot", "gripper", "attachments_dict"}
     provided_entities = {
         **scene_objects,
         **operation_surface_entities,
@@ -4045,7 +4044,6 @@ def assemble_scene_kwargs(
     scene_kwargs = {
         "background": background,
         "plane": plane,
-        "splat_options": splat_options,
         **provided_entities,
     }
     # Keep this root last. Composite expansion inserts the attached gripper
@@ -4784,6 +4782,28 @@ def probe_nyx_shadow_only_visibility_support(env, entity_names: list[str]) -> No
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+def prefer_software_video_codec() -> None:
+    """Keep Genesis' video encoder off the NVIDIA hardware encoder for episode recordings.
+
+    Genesis picks the first working H.264 codec by test-encoding a frame on the encoder's
+    background thread the moment the first frame arrives. With ``h264_nvenc`` first in its
+    candidate list that probe opens an NVENC/CUDA session while the main thread is inside
+    Nyx / gsplat CUDA work, and it intermittently segfaults there (fault-handler stack:
+    ``video_encoder._probe_h264_codec`` on the encoder thread). libx264 has no such
+    interaction and is negligible at the benchmark's resolution and framerate.
+    """
+    try:
+        import av
+        from genesis.utils import video_encoder
+    except ImportError:
+        return
+    if "libx264" not in av.codecs_available:
+        return
+    video_encoder.H264_CODEC_CANDIDATES = tuple(
+        codec for codec in video_encoder.H264_CODEC_CANDIDATES if not codec.endswith(("_nvenc", "_vaapi", "_qsv"))
+    ) or ("libx264",)
+
+
 def main(argv: list[str] | None = None):
     parser = ArgumentParser()
 
@@ -4831,7 +4851,7 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--splat_backend", type=str, default="legacy",
                         choices=["legacy", "nyx"],
                         help="Gaussian splat renderer backend. Legacy is the current default; "
-                             "nyx uses NyxSplatRLEnvBase for a first-pass render trial.")
+                             "nyx uses NyxSplatEnvBase for a first-pass render trial.")
     parser.add_argument("--splat-ply-name", type=str, default="gaussian.ply",
                         help="Filename of the gaussian PLY under echo2/{scene}/. Override with a "
                              "trimmed cloud (e.g. gaussian_trimmed.ply from trim_gaussian_ply.py) "
@@ -6434,7 +6454,7 @@ def main(argv: list[str] | None = None):
     splat_opts = legacy_splat_opts
     if args.splat_backend == "nyx":
         from eden.options.splat import legacy_to_nyx_splat_options
-        from eden.envs.nyx_splat import NyxSplatRLEnvBase
+        from eden.envs.nyx_splat import NyxSplatEnvBase
 
         key_light = {
                 "type": args.nyx_key_light_type,
@@ -6481,7 +6501,7 @@ def main(argv: list[str] | None = None):
             denoise=args.nyx_denoise,
             max_pt_depth=args.nyx_max_path_depth,
             lights=nyx_lights,
-            env_map_paths=[NyxSplatRLEnvBase._default_constant_env_map_uri(args.nyx_env_brightness)],
+            env_map_paths=[NyxSplatEnvBase._default_constant_env_map_uri(args.nyx_env_brightness)],
             tone_mapper=args.nyx_tone_mapper,
         )
         print(
@@ -6819,7 +6839,6 @@ def main(argv: list[str] | None = None):
         background=optimised_collider,
         robot=robot_cfg["robot"],
         plane=PlaneOptions(default_root_pos=(collider_pos[0], collider_pos[1], collider_pos[2] - 2.0)),
-        splat_options=splat_opts,
         scene_objects=scene_objects,
         operation_surface_entities=operation_surface_entities,
         render_receiver_entities=render_receiver_entities,
@@ -6891,7 +6910,17 @@ def main(argv: list[str] | None = None):
         f"for requested rollout={requested_rollout_s:.1f}s"
     )
 
-    cfg = EdenRLConfig(
+    # `splat_options` lives on the config root (it selects the env class), and each backend has
+    # its own config leaf: Nyx is a non-RL `EdenConfig` leaf (no termination surface), while the
+    # gsplat backend keeps the RL leaf.
+    if args.splat_backend == "nyx":
+        cfg_cls = EdenNyxSplatConfig
+        rl_cfg_kwargs = {}
+    else:
+        cfg_cls = EdenSplatRLConfig
+        rl_cfg_kwargs = {"termination_options": None}
+
+    cfg = cfg_cls(
         env_options=EvaluationEnvOptions(
             num_envs=1,
             episode_length_s=episode_length_s,
@@ -6904,7 +6933,7 @@ def main(argv: list[str] | None = None):
             iterations=100,
             max_collision_pairs=2000,
         ),
-        termination_options=None,
+        splat_options=splat_opts,
         scene_options=CustomSceneOptions(**scene_kwargs),
         cameras_options=CamerasOptions(
             **{
@@ -6944,6 +6973,7 @@ def main(argv: list[str] | None = None):
         action_options=action_options,
         observation_options=observation_options,
         language_instructions=[task_description],
+        **rl_cfg_kwargs,
     )
 
     if args.dev:
@@ -6953,7 +6983,7 @@ def main(argv: list[str] | None = None):
     cfg.save_as_json()
 
     if args.splat_backend == "nyx":
-        env = NyxSplatRLEnvBase.from_config(
+        env = NyxSplatEnvBase.from_config(
             cfg,
             show_viewer=args.vis and args.dev,
             eval_mode=True,
@@ -6999,7 +7029,7 @@ def main(argv: list[str] | None = None):
             from robotarena360.render.gaussian_shadow import footprint_mask_from_world_points
 
             gaussian_xyz_world = (
-                gaussian_shadow_renderer.big_model._xyz.detach().cpu().numpy()
+                gaussian_shadow_renderer.world_xyz.detach().cpu().numpy()
             )
             prior_origin = np.asarray(lighting_footprint["plane_origin"], dtype=np.float64)
             prior_normal = np.asarray(lighting_footprint["plane_normal"], dtype=np.float64)
@@ -7720,8 +7750,25 @@ def main(argv: list[str] | None = None):
         # Begin after warmup so recording frame 0 corresponds to the first
         # policy action, not to an unlabelled settling frame.
         if not warmup_failed and args.rec and not episode_recording_started:
-            recording_camera.start_recording()
-            wrist_camera.start_recording()
+            # Eden streams frames to the encoder as they render, so the output path and
+            # framerate are fixed at start_recording(). The final filename embeds the
+            # episode outcome, which is unknown until scoring, so record to a provisional
+            # per-camera path and rename once the episode is stopped. Distinct paths per
+            # camera matter: both cameras falling back to Eden's default
+            # ``video_{timestamp}.mp4`` opened the same file and interleaved two streams.
+            recording_fps = (
+                1.0 / policy_action_period_s
+                if action_render_gates
+                else 60
+            )
+            os.makedirs(rec_dir, exist_ok=True)
+            prefer_software_video_codec()
+            from datetime import datetime as _dt
+            provisional_stem = os.path.join(rec_dir, f".recording_ep{ep:02d}_{_dt.now().strftime('%Y%m%d_%H%M%S_%f')}")
+            provisional_main_path = f"{provisional_stem}_main.mp4"
+            provisional_wrist_path = f"{provisional_stem}_wrist.mp4"
+            recording_camera.start_recording(provisional_main_path, fps=recording_fps)
+            wrist_camera.start_recording(provisional_wrist_path, fps=recording_fps)
             episode_recording_started = True
         episode_render_start = {
             name: gate.fresh_render_count
@@ -8018,15 +8065,20 @@ def main(argv: list[str] | None = None):
             stem = os.path.join(rec_dir_timestamped, f"{tag}_{timestamp}_{args.robot}_ep{ep:02d}_{args.model}_{outcome}")
             main_recording_path = f"{stem}_main.mp4"
             wrist_recording_path = f"{stem}_wrist.mp4"
-            recording_fps = (
-                1.0 / policy_action_period_s
-                if action_render_gates
-                else 60
-            )
-            recording_camera.stop_recording(main_recording_path, fps=recording_fps)
-            saved_recordings = [main_recording_path]
-            wrist_camera.stop_recording(wrist_recording_path, fps=recording_fps)
-            saved_recordings.append(wrist_recording_path)
+            # Flush both encoders before renaming either, so one camera failing to
+            # finalize does not leave the other file open.
+            recording_camera.stop_recording()
+            wrist_camera.stop_recording()
+            saved_recordings = []
+            for provisional_path, final_path in (
+                (provisional_main_path, main_recording_path),
+                (provisional_wrist_path, wrist_recording_path),
+            ):
+                if os.path.exists(provisional_path):
+                    os.replace(provisional_path, final_path)
+                    saved_recordings.append(final_path)
+                else:
+                    print(f"  WARNING: no frames were recorded for {os.path.basename(final_path)}")
             print("  Recordings saved: " + " + ".join(saved_recordings))
             if asset_init_state is not None and asset_init_placed is not None:
                 asset_init_path = f"{stem}_asset_init.json"

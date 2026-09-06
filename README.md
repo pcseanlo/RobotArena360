@@ -20,16 +20,17 @@ same environment.
 # 1. Eden, RobotArena360 branch (brings Genesis, PyTorch and the Nyx renderer)
 git clone -b robotarena360 git@github.com:Kashu7100/Eden.git
 cd Eden
-uv sync --python 3.12 --extra nyx --extra all
+uv sync --python 3.11 --extra nyx --extra all
 source .venv/bin/activate
 cd ..
 #    (or: pip install -e "./Eden[nyx,all]")
 
-# 2. pin PyTorch to the CUDA 13 build the benchmark was validated with
+# 2. pin PyTorch to the CUDA 128 build the benchmark was validated with
 uv pip install \
-  torch==2.12.1 \
-  torchvision==0.27.1 \
-  --index-url https://download.pytorch.org/whl/cu130
+  torch==2.11.0 \
+  torchvision==0.26.0 \
+  torchaudio==2.11.0 \
+  --index-url https://download.pytorch.org/whl/cu128
 
 # 3. this package
 git clone git@github.com:pcseanlo/RobotArena360.git
@@ -37,14 +38,16 @@ uv pip install -e ./RobotArena360
 ```
 
 The torch pin comes after `uv sync`, which resolves Eden's own `torch>=2.9.2` range against
-PyPI; step 2 swaps in the cu130 wheel without touching anything else.
+PyPI; step 2 swaps in the cu128 wheel without touching anything else.
 
 Step 3 also installs the wire-format clients the policy adapters need (`json-numpy`,
 `msgpack-numpy`, `websockets`, and `openpi-client` from the openpi repository); they are
 imported by the evaluator even for policies you do not run.
 
-The lab runs everything inside the Eden Apptainer image (`eden_cuda13.sif`), where steps 2
-and 3 go into the container's venv; see `scripts/slurm/container_env.sh`.
+The lab runs everything inside an Apptainer container built from the published
+`bungeeee/ubuntu22.04-cuda-uv` image, with steps 1 to 3 executed inside it so the venv lives
+in the bound Eden checkout. Building the SIF, creating the venv in it, the Docker variant and
+the cluster wrapper are documented in [docs/CONTAINERS.md](docs/CONTAINERS.md).
 
 ## Assets
 
@@ -173,7 +176,26 @@ sbatch scripts/slurm/submit_benchmark.sbatch gr00t --host <server-node>
 ```
 
 `scripts/slurm/container_env.sh` wraps any command in the container with the GPU/Vulkan setup
-Nyx needs and can be used interactively.
+Nyx needs and can be used interactively. Image build and venv setup:
+[docs/CONTAINERS.md](docs/CONTAINERS.md). Renderer, shadow and physics settings:
+[docs/RENDERING_AND_PHYSICS.md](docs/RENDERING_AND_PHYSICS.md).
+
+## Adding a policy
+
+A new VLA needs two pieces: an adapter in Eden (`eden/extensions/policies/<name>/`, a
+`PolicyBase` subclass that talks to the policy server and maps observations and actions onto
+Eden terms) and the wiring on this side (`POLICY_REGISTRY` and the `build_policy` /
+`build_action_obs_options` branches in `evaluator.py`, the config maps in `config.py`, a
+`configs/policies/<name>.yaml`, the two tests that enumerate policies, and a server entry
+in `docs/POLICY_SERVERS.md`).
+
+The repository ships a Claude Code skill that walks through both halves,
+[`.claude/skills/deploy-vla/`](.claude/skills/deploy-vla/SKILL.md): it collects the facts
+that matter (transport, observation keys, action layout, gripper convention, port), generates
+the Eden adapter from the template matching the transport, and applies the evaluator, config,
+test and doc changes, ending with `ra360 run --policy <name> --dry-run` and a one-episode
+smoke test. Invoke it from Claude Code with `/deploy-vla <name> [<policy-repo-path>]`; the
+skill's `README.md` lists the files it touches and the questions it asks.
 
 ## Repository layout
 
@@ -187,8 +209,9 @@ robotarena360/            package
   physics/ control/ render/ surface/
 configs/                  benchmark_default.yaml, policies/, visual/, scenes/
 scripts/                  download_assets.sh, upload_assets_to_hf.sh, slurm/
-docs/                     REFERENCE_RUN.md, POLICY_SERVERS.md, SCORING_SPEC.md, SCORING_CHANGES.md,
-                          GAUSSIAN_SHADOWS.md, SIMULATION_STABILITY.md
+.claude/skills/           deploy-vla: Claude Code skill that wires a new policy end to end
+docs/                     REFERENCE_RUN.md, POLICY_SERVERS.md, SCORING_SPEC.md,
+                          RENDERING_AND_PHYSICS.md, CONTAINERS.md
 tests/                    pytest (config golden test + unit tests of the physics/render helpers)
 ```
 

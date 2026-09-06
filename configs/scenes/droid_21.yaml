@@ -1,0 +1,24 @@
+# Reference benchmark scene list (run generic-home-1200-new-gripper-20260818).
+# droid26 is excluded; use droid_22.yaml to include it.
+scenes:
+  - droid2
+  - droid4
+  - droid7
+  - droid8
+  - droid17
+  - droid37
+  - droid34
+  - droid35
+  - droid28
+  - droid41
+  - droid45
+  - droid108
+  - droid69
+  - droid138
+  - droid1034
+  - droid1142
+  - droid291
+  - droid950
+  - droid820
+  - droid302
+  - droid980

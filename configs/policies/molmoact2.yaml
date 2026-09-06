@@ -1,0 +1,9 @@
+# MolmoAct2 (DROID) served by examples/droid/host_server_droid.py in the molmoact2 repo.
+#   python examples/droid/host_server_droid.py --host 0.0.0.0 --port 8010 --dtype float32 --seed 0
+policy:
+  port: 8010
+  ready_timeout_s: 1800
+  molmoact2:
+    continuous_gripper: true        # -> --molmoact2-continuous-gripper
+  pi_droid:
+    temporal_ensemble_steps: 0

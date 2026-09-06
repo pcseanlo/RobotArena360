@@ -1,0 +1,12 @@
+# pi0.5 DROID joint-position checkpoint served by openpi's serve_policy.py.
+#   python scripts/serve_policy.py --port 8020 --seed 0 policy:checkpoint \
+#     --policy.config=pi05_droid_jointpos --policy.dir=gs://openpi-assets/checkpoints/pi05_droid_jointpos
+policy:
+  port: 8020
+  ready_timeout_s: 1800
+  pi_droid:                          # -> --pi-droid-*
+    profile: official_droid_jointpos
+    temporal_ensemble_steps: 0
+    exec_horizon: null               # null = official 8 of the 15 predicted actions
+    action_scale: null
+    velocity_compensation: null

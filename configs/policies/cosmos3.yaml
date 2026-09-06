@@ -1,0 +1,16 @@
+# NVIDIA Cosmos3-Nano-Policy-DROID served from the cosmos-framework container.
+#   python -m cosmos_framework.scripts.action_policy_server_robolab \
+#     --checkpoint-path nvidia/Cosmos3-Nano-Policy-DROID --host 0.0.0.0 --port 8050 --seed 0
+# Cosmos3 consumes a wrist + two exterior views; the mirrored second exterior camera and
+# a 2x wrist render were the validated settings (see docs/REFERENCE_RUN.md).
+policy:
+  port: 8050
+  ready_timeout_s: 1800
+  cosmos3:                           # -> --cosmos3-*
+    exterior2: mirror                # duplicate | mirror
+    exterior_order: left-first       # calib-first | left-first
+  pi_droid:
+    temporal_ensemble_steps: 0
+  extra_args: ["--robot", "franka"]
+render:
+  wrist_render_scale: 2.0

@@ -1,0 +1,12 @@
+# pi0-FAST DROID joint-position checkpoint served by openpi's serve_policy.py.
+#   python scripts/serve_policy.py --port 8030 --seed 0 policy:checkpoint \
+#     --policy.config=pi0_fast_droid_jointpos --policy.dir=gs://openpi-assets/checkpoints/pi0_fast_droid_jointpos
+policy:
+  port: 8030
+  ready_timeout_s: 1800
+  pi_droid:
+    profile: pi0_fast_droid_jointpos # 10-action prediction horizon
+    temporal_ensemble_steps: 0
+    exec_horizon: null
+    action_scale: null
+    velocity_compensation: null

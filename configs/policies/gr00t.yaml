@@ -1,0 +1,14 @@
+# NVIDIA GR00T N1.7 (DROID fine-tune) served by Isaac-GR00T's run_gr00t_server.py.
+# Reference server command (started by the user, see docs/POLICY_SERVERS.md):
+#   python gr00t/eval/run_gr00t_server.py --model-path nvidia/GR00T-N1.7-DROID \
+#     --port 5556 --embodiment-tag OXE_DROID_RELATIVE_EEF_RELATIVE_JOINT --device cuda:1
+policy:
+  port: 5556
+  ready_timeout_s: 1800
+  gr00t:                            # -> --gr00t-gripper-*
+    mode: stabilized-chunk          # official-per-action | stabilized-chunk
+    open_threshold: 0.5
+    close_threshold: 0.5
+    hold_steps: 0
+  pi_droid:
+    temporal_ensemble_steps: 0      # emitted unconditionally by the reference launcher

@@ -1,0 +1,12 @@
+# Stock pi0.5 DROID checkpoint with joint-velocity actions (the RoboArena generalist).
+#   python scripts/serve_policy.py --port 8022 --seed 0 policy:checkpoint \
+#     --policy.config=pi05_droid --policy.dir=gs://openpi-assets/checkpoints/pi05_droid
+policy:
+  port: 8022
+  ready_timeout_s: 1800
+  pi_droid:
+    profile: official_droid          # drives the implicit velocity controller
+    temporal_ensemble_steps: 0
+    exec_horizon: null
+    action_scale: null
+    velocity_compensation: null

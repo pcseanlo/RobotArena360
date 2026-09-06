@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robotarena360"
+version = "0.1.0"
+description = "RobotArena360: evaluate VLA policies in interactable Gaussian-splat digital twins of real DROID scenes."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Sean Lo", email = "pangchil@andrew.cmu.edu" }]
+dependencies = [
+  # Simulator stack. Eden pins genesis-world, torch, torchvision, numpy and scipy;
+  # the `nyx` extra brings the Nyx path tracer used for photoreal splat rendering
+  # and `all` brings plyfile/viser/pyzmq. Pinned to the RobotArena360 branch of the
+  # Eden fork, which carries the DROID policy adapters (pi, gr00t, molmoact2, rldx,
+  # galaxea, cosmos3) and the placement/welding terms the evaluator imports.
+  "eden[nyx,all] @ git+https://github.com/pcseanlo/Eden.git@robotarena360",
+  # Evaluator-side requirements not already pulled in by Eden.
+  "pyyaml",
+  "trimesh",
+  "shapely",
+  "opencv-python",
+  "imageio",
+  "msgpack",
+  "huggingface_hub",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+ra360 = "robotarena360.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["robotarena360*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

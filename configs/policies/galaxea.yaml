@@ -1,0 +1,14 @@
+# Galaxea G0.5 DROID (discrete/CoT action head) served by GalaxeaVLA's start_server.sh.
+#   CHECKPOINT_DIR=checkpoints/g05-droid POLICY_PORT=8040 POLICY_DEVICE=cuda:1 \
+#     bash experiments/droid/start_server.sh model.model_arch.discrete_action=true \
+#     model.model_arch.continuous_action=false
+policy:
+  port: 8040
+  ready_timeout_s: 1800
+  galaxea:                           # -> --galaxea-*
+    gripper_mode: continuous-snap    # binary | continuous-snap
+    gripper_snap_threshold: 0.8
+    debug: true                      # per-step action telemetry in the log
+  pi_droid:
+    temporal_ensemble_steps: 0
+  extra_args: ["--robot", "franka"]

@@ -1,0 +1,18 @@
+# RLWRLD RLDX-1 (multi-task DROID) served by rldx/eval/run_rldx_server.py.
+#   python rldx/eval/run_rldx_server.py --model-path RLWRLD/RLDX-1-MT-DROID \
+#     --embodiment-tag OXE_DROID --device cuda:1 --host 0.0.0.0 --port 5557 --strict --verbose
+# The reference RLDX runs used the recorded reset pose (10 Hz policy, 50 Hz plant).
+policy:
+  port: 5557
+  ready_timeout_s: 1800
+  rldx:                              # -> --rldx-*
+    setup: droid_eef_delta
+    action_scale: 0.075
+    rot_scale: 0.15
+    exec_horizon: null               # null = full 16-action chunk
+    debug: true
+  pi_droid:
+    temporal_ensemble_steps: 0
+  extra_args: ["--robot", "franka"]
+physics:
+  droid_reset_profile: recorded

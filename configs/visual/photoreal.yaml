@@ -1,0 +1,27 @@
+# Nyx foreground lighting profile "photoreal" (production default).
+# Transcribed from nyx_original_visual_preset.sh + nyx_visual_profiles.sh as executed by the
+# reference run. Each key maps to the evaluator flag --nyx-<key-with-dashes>.
+nyx:
+  env_brightness: 0.60
+  spp: 64
+  denoise: true
+  key_light_type: point
+  area_shape: disc
+  point_intensity: 24
+  point_z_offset: 4.75
+  point_shadow: true
+  tone_mapper: Neutral
+  texture_brightness: 1.20
+  texture_saturation: 1.00
+  texture_gamma: 2.00
+  robot_material_correction: true
+  robot_bright_material_scale: 0.68
+  robot_bright_material_gamma: 1.25
+  robot_dark_material_scale: 0.65
+  robot_dark_material_gamma: 1.10
+  robot_specular_scale: 0.35
+  robot_shininess_scale: 0.45
+  raster_ambient_scale: 0.55
+  raster_directional_scale: 0.55
+  foreground_matte: coverage
+  matte_scale: 2

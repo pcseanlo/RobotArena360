@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Benchmark outputs and caches (never commit rollouts)
+results/
+logs/
+*.mp4
+*.npz
+.cache/
+__nyx_cache__/
+wandb/
+
+# Downloaded assets (fetch with scripts/download_assets.sh)
+RobotArena360_assets/
+
+# Editor / tooling
+.claude/
+.vscode/
+.idea/
+*.swp

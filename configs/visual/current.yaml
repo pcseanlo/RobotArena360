@@ -1,0 +1,26 @@
+# Nyx foreground lighting profile "current": the pre-photoreal flat look, kept for A/B and
+# for re-scoring older recordings. Only the keys that differ from photoreal change.
+nyx:
+  env_brightness: 1.0
+  spp: 32
+  denoise: true
+  key_light_type: point
+  area_shape: disc
+  point_intensity: 30
+  point_z_offset: 4.75
+  point_shadow: true
+  tone_mapper: Neutral
+  texture_brightness: 1.20
+  texture_saturation: 1.05
+  texture_gamma: 2.00
+  robot_material_correction: true
+  robot_bright_material_scale: 0.68
+  robot_bright_material_gamma: 1.25
+  robot_dark_material_scale: 0.65
+  robot_dark_material_gamma: 1.10
+  robot_specular_scale: 0.25
+  robot_shininess_scale: 0.35
+  raster_ambient_scale: 0.55
+  raster_directional_scale: 0.55
+  foreground_matte: coverage
+  matte_scale: 2

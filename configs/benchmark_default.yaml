@@ -1,0 +1,86 @@
+# RobotArena360 benchmark defaults.
+#
+# These values reproduce the reference run
+# eval_improved_nyx_videos/generic-home-1200-new-gripper-20260818/<policy>-stock
+# (Franka, 21 DROID scenes, 1200 executed policy actions, stock arm gains, photoreal Nyx
+# rendering, native-catcher shadows). Every leaf maps to one evaluator flag; see
+# robotarena360/config.py for the mapping rule and docs/REFERENCE_RUN.md for provenance.
+#
+# Layering: this file < configs/visual/<render.visual_profile>.yaml
+#           < configs/policies/<policy>.yaml < --config FILE < --set KEY=VALUE
+
+run:
+  name: generic-home-1200          # results/<run.name>/<policy.name>/
+  output_root: ./results
+  episodes: 4
+  max_steps: 1200                  # executed policy actions per episode
+  seed: 0                          # informational; the policy server owns its own seed
+  scenes_file: scenes/droid_21.yaml
+  scenes: null                     # explicit list overrides scenes_file (also --scenes)
+
+assets:
+  root: ${ROBOTARENA360_ASSETS}    # from scripts/download_assets.sh
+  splat_ply_name: gaussian_trimmed.ply
+  scene_type: DROID
+  z_plane_offset: 0.01
+
+physics:
+  arm_gain_profile: stock          # stock | pi-sysid | non-pi-sysid | shared-sysid-v2 | ...
+  arm_action_delay_steps: 2        # 40 ms receiver FIFO at 50 Hz
+  droid_reset_profile: generic-home  # generic-home | recorded (needs metadata/joints*.npy)
+  sim_timing_profile: current      # 4 ms / 4 substeps / decimation 5 -> 50 Hz plant
+  use_weld: true
+  weld_gripper_threshold: 0.5
+  noslip_iterations: 5
+  gripper_collision_profile: high-fidelity-eef
+  object_mass_floor: 0.03
+  object_contact_profile: default
+  object_collision_profile: detailed
+  object_collision_legacy_face_num: 1000
+  object_collision_decompose_error_threshold: 0.05
+  object_collision_coacd_threshold: 0.03
+  object_collision_decimate: null  # null = auto; true/false force the A/B override
+  object_support_clearance: 0.0005
+  object_material_mode: auto
+  init_collision:
+    clearance: 0.005
+    footprint_margin: 0.015
+    surface_normal_z: 0.75
+  collision_crop:
+    mode: always
+    radius: 1.10
+    z_min: -0.15
+    z_max: 1.45
+    sides: 24
+  operation_surface:
+    collision_thickness: 0.03
+    contact_profile: default
+    physics_mode: polygon          # lifted v2 receiver polygon (LIFTED_GROUND=1 in the old launcher)
+
+render:
+  splat_backend: nyx
+  render_cadence: action           # render once per policy action; physics stays at 50 Hz
+  visual_profile: photoreal        # configs/visual/<name>.yaml
+  wrist_camera_profile: cloak-droid-mean
+  shadow:
+    mode: native-catcher
+    composite_strength: 1.2
+    temporal_history_main: 0.25
+    temporal_history_wrist: 0.20
+    temporal_mode: plane-reproject
+  operation_surface:
+    brightness: 1.0
+    z_offset: 0.002
+
+recording:
+  rec: true
+  rec_gripper_plot: true
+  sim_stats: true
+
+sysid:
+  profile_json: ${assets.root}/_global/sysid/shared_sysid_v2.json
+
+policy:
+  name: gr00t                      # configs/policies/<name>.yaml (or --policy)
+  host: 127.0.0.1
+  # port and policy-specific gripper settings come from the policy file.

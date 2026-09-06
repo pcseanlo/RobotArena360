@@ -266,6 +266,39 @@ class PolicyActionClock:
         self.control_step += 1
 
 
+def score_recorded_episode(
+    recorder: "SimulationStatsRecorder",
+    *,
+    scene_name: str,
+    policy_tag: str,
+    run_stamp: str,
+    episode_index: int,
+    assets_root: str | None,
+    rubric_tag: str,
+) -> tuple[dict | None, str | None]:
+    """Score the episode the recorder holds, without touching the disk.
+
+    Returns ``(record, error)``: ``record`` is the JSON-ready summary from
+    :func:`robotarena360.scoring.result_record` (``None`` when the scene has no task spec or
+    its metadata cannot be bound), ``error`` a one-line explanation in that case.
+    """
+    from robotarena360 import scoring
+
+    ident = scoring.EpisodeId(
+        scene=scene_name, policy=policy_tag, run=run_stamp, episode=f"ep{episode_index:02d}"
+    )
+    try:
+        episode = scoring.Episode.from_arrays(recorder.arrays(), ident)
+        task = scoring.load_task(scene_name)
+        result = scoring.score_episode(episode, assets_root=assets_root)
+    except scoring.TaskNotFound as exc:
+        return None, f"no task spec: {exc}"
+    except scoring.SceneMetaError as exc:
+        return None, f"scene metadata: {exc}"
+    instruction = getattr(task, "instruction", None) or task.variants[0].instruction
+    return scoring.result_record(result, instruction=instruction, rubric_tag=rubric_tag), None
+
+
 def save_settle_stats(output_path: str, settle_log: dict[str, list], settle_gate, args) -> None:
     """Sidecar NPZ for --settle-gate runs; the standard sim_stats NPZ is untouched."""
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
@@ -1172,10 +1205,9 @@ class SimulationStatsRecorder:
             np.asarray(object_contact_link_names, dtype=str)
         )
 
-    def save(self, output_path: str) -> None:
-        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-        np.savez_compressed(
-            output_path,
+    def arrays(self) -> dict[str, np.ndarray]:
+        """The exact array set :meth:`save` writes, for in-process scoring."""
+        return dict(
             step=np.asarray(self.step, dtype=np.int32),
             time_s=np.asarray(self.time_s, dtype=np.float32),
             env_dt=np.asarray(self.env_dt, dtype=np.float32),
@@ -1281,6 +1313,10 @@ class SimulationStatsRecorder:
                 json.dumps(self.collision_metadata, sort_keys=True), dtype=str
             ),
         )
+
+    def save(self, output_path: str) -> None:
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+        np.savez_compressed(output_path, **self.arrays())
         contact_summary = self.contact_summary()
         contact_summary_path = os.path.splitext(output_path)[0] + "_contact_summary.json"
         with open(contact_summary_path, "w", encoding="utf-8") as handle:
@@ -5423,6 +5459,15 @@ def main(argv: list[str] | None = None):
                         help="Save per-policy-step simulator state arrays as one NPZ per episode.")
     parser.add_argument("--sim-stats-out", type=str, default=None,
                         help="Directory for --sim-stats NPZ files. Defaults to --rec_dir.")
+    parser.add_argument("--score-task", dest="score_task", action="store_true", default=True,
+                        help="Score each episode in-process with the scene's task spec "
+                             "(robotarena360.scoring): the success verdict names the episode files "
+                             "and a <stem>_score.json is written beside the sim stats. Requires --sim-stats.")
+    parser.add_argument("--no-score-task", dest="score_task", action="store_false",
+                        help="Disable in-process task scoring (episodes are tagged by the legacy "
+                             "metric-manager check only).")
+    parser.add_argument("--score-rubric-tag", type=str, default="v2",
+                        help="Free-text rubric label recorded in every _score.json.")
     parser.add_argument(
         "--physics-diagnostic-steps",
         type=int,
@@ -7900,8 +7945,43 @@ def main(argv: list[str] | None = None):
                 success = True
                 break
 
+        # Task scoring on the recorded arrays: the success verdict names the episode
+        # files; the same npz can be re-scored offline with `ra360 score --rescore`.
+        from datetime import datetime
+        episode_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        policy_tag = args.model
+        if args.model == "pi":
+            policy_tag = f"{args.model}_{args.pi_droid_profile}"
+        score_record = None
+        scored = False
+        if args.score_task and sim_stats_recorder is not None:
+            score_record, score_error = score_recorded_episode(
+                sim_stats_recorder,
+                scene_name=args.scene_name or "scene",
+                policy_tag=policy_tag,
+                run_stamp=episode_stamp,
+                episode_index=ep,
+                assets_root=os.path.dirname(args.scene_root) if args.scene_root else None,
+                rubric_tag=args.score_rubric_tag,
+            )
+            if score_record is None:
+                print(f"  [score] unscored ({score_error})")
+            else:
+                scored = True
+                success = bool(score_record["success"])
+                reached = score_record.get("success_step")
+                print(
+                    f"  [score] {'SUCCESS' if success else 'FAIL'} "
+                    f"score={score_record['score']:.3f} peak={score_record['peak_score']:.3f} "
+                    f"final={score_record['final_score']:.3f} clean={score_record['cleanliness']:.2f}"
+                    + (f" success_step={reached}" if reached is not None else "")
+                    + (f" variant={score_record['variant']}" if score_record.get("variant") else "")
+                )
+        elif args.score_task and sim_stats_recorder is None:
+            print("  [score] unscored (--score-task needs --sim-stats)")
+
         if not success:
-            print(f"  [step {args.max_steps}] TIMEOUT")
+            print(f"  [step {args.max_steps}] TIMEOUT" if not scored else "  [episode] FAIL")
         else:
             successes += 1
         episode_wall_seconds = time.perf_counter() - episode_wall_started
@@ -7922,10 +8002,12 @@ def main(argv: list[str] | None = None):
             )
 
         if args.rec and episode_recording_started:
-            outcome = "success" if success else "fail"
+            if args.score_task and sim_stats_recorder is not None and not scored:
+                outcome = "unscored"
+            else:
+                outcome = "success" if success else "fail"
             tag = args.scene_name or "scene"
-            from datetime import datetime
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            timestamp = episode_stamp
             # Episode folder: <scene>_<timestamp>_<model>[_<pi profile>]. The pi adapter
             # serves several checkpoints, so its profile disambiguates; other models
             # carry no suffix (the old "_default" tag named nothing and was confused
@@ -7979,14 +8061,18 @@ def main(argv: list[str] | None = None):
                 sim_stats_path = f"{stem}_sim_stats.npz"
                 sim_stats_recorder.save(sim_stats_path)
                 print(f"  Simulation stats saved: {sim_stats_path}")
+                if score_record is not None:
+                    score_path = f"{stem}_score.json"
+                    with open(score_path, "w", encoding="utf-8") as handle:
+                        json.dump(score_record, handle, indent=2)
+                    print(f"  Task score saved: {score_path}")
             if settle_gate is not None:
                 settle_stats_path = f"{stem}_settle_stats.npz"
                 save_settle_stats(settle_stats_path, settle_log, settle_gate, args)
                 print(f"  Settle-gate stats saved: {settle_stats_path}")
         elif sim_stats_recorder is not None:
             tag = args.scene_name or "scene"
-            from datetime import datetime
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            timestamp = episode_stamp
             stem = os.path.join(
                 args.sim_stats_out,
                 f"{timestamp}_{tag}_{args.robot}_ep{ep:02d}_{args.model}",
@@ -7994,6 +8080,11 @@ def main(argv: list[str] | None = None):
             sim_stats_path = f"{stem}_sim_stats.npz"
             sim_stats_recorder.save(sim_stats_path)
             print(f"  Simulation stats saved: {sim_stats_path}")
+            if score_record is not None:
+                score_path = f"{stem}_score.json"
+                with open(score_path, "w", encoding="utf-8") as handle:
+                    json.dump(score_record, handle, indent=2)
+                print(f"  Task score saved: {score_path}")
             if settle_gate is not None:
                 settle_stats_path = f"{stem}_settle_stats.npz"
                 save_settle_stats(settle_stats_path, settle_log, settle_gate, args)

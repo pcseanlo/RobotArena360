@@ -11,6 +11,9 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Pang-Chi Lo", email = "pangchil@andrew.cmu.edu" }]
 dependencies = [
+  "pandas",
+  "matplotlib",
+  "pillow",
   # The simulator stack (Eden, and through it Genesis, PyTorch, Nyx) is installed
   # separately from the RobotArena360 branch of Eden; see README "Install". It is not
   # declared here because Eden pins git dependencies and uv resolver overrides that

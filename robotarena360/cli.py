@@ -13,6 +13,7 @@ import traceback
 from robotarena360 import config as ra_config
 from robotarena360 import paths as ra_paths
 from robotarena360 import probe as ra_probe
+from robotarena360.scoring import batch as ra_batch
 
 
 def _add_config_args(parser: argparse.ArgumentParser) -> None:
@@ -72,7 +73,9 @@ def cmd_list_scenes(args: argparse.Namespace) -> int:
         instruction = mapping.get(scene) or (sp.instruction() if os.path.isfile(sp.lang_txt) else "")
         missing = sp.missing()
         status = "ok" if not missing else f"MISSING {len(missing)}: {', '.join(missing[:3])}"
-        print(f"{scene:10s} {status:10s} {instruction}")
+        from robotarena360.scoring import has_task
+        spec = "spec" if has_task(scene) else "no-spec"
+        print(f"{scene:10s} {status:10s} {spec:8s} {instruction}")
     return 0
 
 
@@ -140,6 +143,25 @@ def cmd_run(args: argparse.Namespace) -> int:
     # Import lazily: the evaluator needs genesis/torch/eden at import time.
     from robotarena360 import evaluator
 
+    benchmark_scenes = list(ra_config.get_path(cfg, "run.scenes") or [])
+    min_episodes = int(ra_config.get_path(cfg, "scoring.min_episodes", 4) or 0)
+
+    def aggregate(final: bool) -> None:
+        try:
+            rows = ra_batch.score_run(rec_dir, assets_root=assets_root)
+            summary = ra_batch.summarize(rows, benchmark_scenes=benchmark_scenes, min_episodes=min_episodes)
+            paths = ra_batch.write_outputs(rec_dir, rows, summary)
+            if final:
+                print("\n" + ra_batch.leaderboard_markdown(summary))
+                print(f"[ra360] wrote {paths['episodes']}, {paths['summary']}, {paths['leaderboard']}")
+            else:
+                macro = summary["macro"]
+                print(f"[ra360] running leaderboard: {macro['n_episodes']} episodes, "
+                      f"macro SR {macro['macro_success_rate']} (scenes {macro['n_scenes']}/{macro['n_scenes_expected']})")
+        except Exception:
+            traceback.print_exc()
+            print("[ra360] WARNING: aggregation failed; rollouts are intact, rerun `ra360 score`.", file=sys.stderr)
+
     failed: list[str] = []
     for index, scene in enumerate(scenes, 1):
         print(f"\n===== [{index}/{len(scenes)}] {scene} =====")
@@ -156,11 +178,35 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"ERROR: evaluation failed for scene {scene}; continuing.", file=sys.stderr)
             if args.fail_fast:
                 break
+        if not args.no_score and index < len(scenes):
+            aggregate(final=False)
 
+    if not args.no_score:
+        aggregate(final=True)
     if failed:
         print(f"\n{len(failed)} scene(s) failed: {' '.join(failed)}", file=sys.stderr)
         return 1
     print(f"\nAll {len(scenes)} scene(s) finished. Recordings: {rec_dir}")
+    return 0
+
+
+def cmd_score(args: argparse.Namespace) -> int:
+    run_dir = os.path.abspath(args.run_dir)
+    if not os.path.isdir(run_dir):
+        print(f"ra360 score: not a directory: {run_dir}", file=sys.stderr)
+        return 2
+    assets_root = ra_paths.resolve_assets_root(args.assets_root)
+    benchmark_scenes: list[str] = []
+    if args.scenes_file:
+        benchmark_scenes = list(ra_config.load_yaml(ra_config._config_file(args.scenes_file, "scenes")).get("scenes", []))
+    rows = ra_batch.score_run(run_dir, assets_root=assets_root, rescore=args.rescore, setup=args.setup)
+    if not rows:
+        print("ra360 score: no scored episodes found (no *_sim_stats.npz, or no task specs).", file=sys.stderr)
+        return 1
+    summary = ra_batch.summarize(rows, benchmark_scenes=benchmark_scenes or None, min_episodes=args.min_episodes)
+    paths = ra_batch.write_outputs(run_dir, rows, summary)
+    print(ra_batch.leaderboard_markdown(summary))
+    print(f"[ra360] wrote {paths['episodes']}, {paths['summary']}, {paths['leaderboard']}")
     return 0
 
 
@@ -183,7 +229,21 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--dry-run", action="store_true", help="Print merged config and argv; do not run.")
     run.add_argument("--skip-probe", action="store_true", help="Do not wait for the policy server.")
     run.add_argument("--fail-fast", action="store_true", help="Stop at the first failing scene.")
+    run.add_argument("--no-score", action="store_true",
+                     help="Skip the per-run aggregation (episodes.csv / summary.json / leaderboard.md).")
     run.set_defaults(func=cmd_run)
+
+    score = sub.add_parser("score", help="Score a run directory and write its leaderboard.")
+    score.add_argument("run_dir", help="results/<run.name>/<policy> (or any folder of rollouts).")
+    score.add_argument("--assets-root", default=None)
+    score.add_argument("--rescore", action="store_true",
+                       help="Ignore existing *_score.json sidecars and re-run the task specs on the npz files.")
+    score.add_argument("--scenes-file", default="droid_benchmark",
+                       help="Scene list defining the benchmark coverage (configs/scenes/<name>.yaml); '' for none.")
+    score.add_argument("--min-episodes", type=int, default=4,
+                       help="Scenes with fewer episodes mark the summary as provisional.")
+    score.add_argument("--setup", default=None, help="Label for the 'setup' column (default: <policy>/<run.name>).")
+    score.set_defaults(func=cmd_score)
 
     show = sub.add_parser("show-config", help="Print the merged configuration.")
     _add_config_args(show)

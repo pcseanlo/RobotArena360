@@ -87,6 +87,8 @@ NEW_FLAGS_WITH_DEFAULT_EQUIVALENT = {
     "--sysid-profile-json": None,
     "--host": "127.0.0.1",                 # evaluator default "localhost"
     "--droid-reset-profile": "generic-home",  # evaluator default, logged as source=built-in
+    "--score-task": None,                  # in-process task scoring (added by this release)
+    "--score-rubric-tag": None,
 }
 
 

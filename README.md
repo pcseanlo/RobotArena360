@@ -58,9 +58,42 @@ ra360 run --policy gr00t --dry-run                        # print merged config 
 ```
 
 Results land in `results/<run.name>/<policy>/`, one folder per episode with the main and
-wrist camera videos, a gripper composite, simulation statistics (`*_sim_stats.npz`) and a
-per-object contact summary. The merged configuration and the exact evaluator command lines
-are saved next to them.
+wrist camera videos, a gripper composite, simulation statistics (`*_sim_stats.npz`), a
+per-object contact summary and the task score (`*_score.json`). Episode files are named by
+the verdict (`*_success_*` / `*_fail_*`). After every scene the runner refreshes
+`episodes.csv`, `summary.json` and `leaderboard.md` in the run folder, and prints the
+leaderboard at the end. The merged configuration and the exact evaluator command lines are
+saved next to them.
+
+## Success and scoring
+
+Every episode is judged by a per-scene task specification (`robotarena360/task_specs/`)
+built from staged predicates on the recorded object, gripper and end-effector trajectories;
+nothing is inferred from video. Each stage has a strict predicate that gates later stages and
+decides success, and a soft residual that produces a partial score:
+
+- **success**: the terminal stage's strict predicate holds at >= 0.9 for 30 consecutive
+  control steps (about 2 s); the episode then scores exactly 1.0.
+- **score** in [0, 1]: the weighted sum of gated soft stage curves, held at its trailing
+  minimum so a late knock-over is not forgiven. Weights per archetype (`place_in`, `stack`,
+  `pick_up`, `relocate`, `pour`, ...) are in `robotarena360/scoring/archetypes.py`.
+- **cleanliness** in [0, 1] is reported beside the score, never multiplied in.
+
+The full data contract and semantics are in [docs/SCORING_SPEC.md](docs/SCORING_SPEC.md);
+the rubric is the lab's `manip-eureka-droid/v2` evalkit, vendored unchanged under
+`robotarena360/scoring/` and covered by a golden test against the original results.
+
+Re-score a run after a rubric change, or score rollouts produced elsewhere:
+
+```bash
+ra360 score results/generic-home-1200/gr00t            # reuses *_score.json sidecars
+ra360 score results/generic-home-1200/gr00t --rescore  # re-runs the task specs on the npz files
+```
+
+`summary.json` carries per-scene success rate and mean score, the macro (scene-averaged)
+and micro success rates, mean score, and 95% cluster-bootstrap intervals over scenes. A run
+is marked `provisional` when a benchmark scene is missing or has fewer than
+`scoring.min_episodes` episodes.
 
 ## Configuration
 
@@ -107,10 +140,13 @@ robotarena360/            package
   evaluator.py            scene assembly + rollout (the long-standing evaluator, path-remapped)
   config.py  paths.py     YAML -> argv, asset layout
   cli.py  probe.py        `ra360`, policy-server readiness probe
+  scoring/                success conditions + staged scoring (vendored evalkit), batch aggregation
+  task_specs/             one TaskSpec per benchmark scene
   physics/ control/ render/ surface/
 configs/                  benchmark_default.yaml, policies/, visual/, scenes/
 scripts/                  download_assets.sh, upload_assets_to_hf.sh, slurm/
-docs/                     REFERENCE_RUN.md, POLICY_SERVERS.md, GAUSSIAN_SHADOWS.md, SIMULATION_STABILITY.md
+docs/                     REFERENCE_RUN.md, POLICY_SERVERS.md, SCORING_SPEC.md, SCORING_CHANGES.md,
+                          GAUSSIAN_SHADOWS.md, SIMULATION_STABILITY.md
 tests/                    pytest (config golden test + unit tests of the physics/render helpers)
 ```
 
@@ -118,6 +154,7 @@ tests/                    pytest (config golden test + unit tests of the physics
 
 ```bash
 pytest tests/test_config_reference.py     # default config regenerates the reference command line
+pytest tests/test_scoring_golden.py       # vendored rubric reproduces the lab's reference scores (needs the reference rollouts)
 pytest tests                              # full suite (needs the simulator venv for a few modules)
 ```
 

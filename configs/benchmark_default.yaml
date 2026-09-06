@@ -80,6 +80,11 @@ recording:
 sysid:
   profile_json: ${assets.root}/_global/sysid/shared_sysid_v2.json
 
+scoring:
+  task: true                       # in-process success + staged score per episode (--score-task)
+  rubric_tag: v2                   # label recorded in every _score.json (--score-rubric-tag)
+  min_episodes: 4                  # runner-only: summary is "provisional" below this per scene
+
 policy:
   name: gr00t                      # configs/policies/<name>.yaml (or --policy)
   host: 127.0.0.1

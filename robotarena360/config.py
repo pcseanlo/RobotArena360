@@ -55,6 +55,7 @@ SECTION_PREFIXES: dict[str, str] = {
     "nyx": "nyx",
     "recording": "",
     "sysid": "sysid",
+    "scoring": "score",
     "policy": "",
     "policy.gr00t": "gr00t-gripper",
     "policy.pi_droid": "pi-droid",
@@ -69,6 +70,7 @@ RUNNER_ONLY_KEYS = {
     "run",
     "assets.root",
     "render.visual_profile",
+    "scoring.min_episodes",
     "policy.name",
     "policy.ready_timeout_s",
     "policy.extra_args",
@@ -97,6 +99,7 @@ UNDERSCORE_FLAGS = {
 # Booleans with an explicit negative flag: dotted key -> (true flag, false flag).
 BOOL_FLAGS: dict[str, tuple[str | None, str | None]] = {
     "physics.use_weld": ("--use-weld", "--no-weld"),
+    "scoring.task": ("--score-task", "--no-score-task"),
     "physics.object_collision_decimate": ("--object-collision-decimate", "--no-object-collision-decimate"),
     "physics.init_collision.correction": ("--init-collision-correction", "--no-init-collision-correction"),
     "nyx.denoise": ("--nyx-denoise", "--no-nyx-denoise"),
@@ -321,6 +324,7 @@ def build_argv(cfg: Mapping, scene: str, rec_dir: str, assets_root: str | None =
     argv += section_argv(cfg, "nyx")
     argv += section_argv(cfg, "recording")
     argv += section_argv(cfg, "sysid")
+    argv += section_argv(cfg, "scoring")
 
     episodes = get_path(cfg, "run.episodes")
     if episodes is not None:

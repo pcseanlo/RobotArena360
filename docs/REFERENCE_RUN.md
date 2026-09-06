@@ -86,8 +86,25 @@ was stale. The values above are what reached the evaluator.
 
 `<output_root>/<run.name>/<policy>/<scene>_<timestamp>_<model>[_<pi profile>]/` holds, per
 episode: `*_main.mp4`, `*_wrist.mp4`, `*_gripper_composite.mp4`, `*_sim_stats.npz`,
-`*_sim_stats_contact_summary.json`; the run folder also gets `object_material_manifest.json`,
-and `ra360` adds `merged_config_<stamp>.yaml` and `argv_<stamp>.txt`.
+`*_sim_stats_contact_summary.json`, `*_score.json`; file stems carry the task verdict
+(`_success_` / `_fail_`, or `_unscored_` for a scene without a task spec). The run folder
+also gets `object_material_manifest.json`, `merged_config_<stamp>.yaml`, `argv_<stamp>.txt`,
+and the aggregation `episodes.csv`, `summary.json`, `leaderboard.md`.
+
+## Reference scores (v2 rubric)
+
+Scored with `robotarena360.scoring` on the `gr00t-stock` cell of this run (206 episodes,
+21 scenes), identical to the lab's original `episodes_v3_full.csv` / `artifact_data.json`:
+
+| metric | value |
+|---|---|
+| macro success rate (scene-averaged) | 0.2297 |
+| micro success rate (episode-averaged) | 0.2524 |
+| macro mean score | 0.3872 |
+| scenes with at least one success | 7 / 21 |
+
+`ra360 score <run_dir> --rescore` on a copy of that cell must print these numbers; the
+95% bootstrap intervals vary in the third decimal with the seed.
 
 ## Differences introduced by `ra360`
 

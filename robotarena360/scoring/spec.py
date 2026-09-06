@@ -271,7 +271,9 @@ def evaluate_spec(spec: TaskSpec, episode: Episode, meta: SceneMeta | None = Non
 
     return Result(
         scene=spec.scene,
-        episode=episode.id.run,
+        # "<run>_<epNN>": several episodes of one evaluator process share a run stamp,
+        # so the ep token is part of the label (file names of videos/sheets use it).
+        episode=f"{episode.id.run}_{episode.id.episode}",
         policy=episode.id.policy,
         raw=raw,
         gated=gated,

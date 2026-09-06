@@ -56,7 +56,7 @@ def stage_curve_figure(scene: str, results: list[Result]) -> str:
         ax.plot(r.score_curve, color="#111", lw=1.2, label="score")
         ax.set_ylim(0, 1)
         ax.set_title(
-            f"{r.policy} {r.episode[-6:]}  {r.trajectory_score:.2f}"
+            f"{r.policy} {r.episode[-11:]}  {r.trajectory_score:.2f}"
             + ("  SUCCESS" if r.success else ""),
             fontsize=9,
         )

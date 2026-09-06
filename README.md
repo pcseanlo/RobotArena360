@@ -95,6 +95,27 @@ and micro success rates, mean score, and 95% cluster-bootstrap intervals over sc
 is marked `provisional` when a benchmark scene is missing or has fewer than
 `scoring.min_episodes` episodes.
 
+### Visual diagnostics
+
+The same tools the rubric was developed with are available on any run directory and are
+written under `<run_dir>/viz/`:
+
+```bash
+ra360 score results/generic-home-1200/gr00t --viz                 # = --video 3 --gallery
+ra360 score results/generic-home-1200/gr00t --video all --stride 2 # every episode
+ra360 score results/generic-home-1200/gr00t --review 3 --figures 2 --scenes droid7 droid820
+ra360 run --policy gr00t --viz                                     # render after the run
+```
+
+| flag | output | what it shows |
+|---|---|---|
+| `--video N\|all` | `viz/video/<scene>/*.mp4` | rollout (main + wrist) beside the live score, stage and term curves; N = worst/median/best probes |
+| `--review N` | `viz/review/<scene>/*.png` | contact sheet of probe frames (stage transitions, score peak) with per-frame stage values |
+| `--gallery` | `viz/gallery.html`, `viz/leaderboard.csv` | per-episode stage-curve plots for every scene, in one self-contained page |
+| `--figures N` | `viz/figures/<scene>/*` | success-condition geometry projected into the render, term timelines, threshold sweep |
+
+`--video` and `--review` need `ffmpeg` on the PATH; the other two only need matplotlib.
+
 ## Configuration
 
 `configs/benchmark_default.yaml` is the benchmark. It reproduces the lab's reference run

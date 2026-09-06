@@ -53,6 +53,43 @@ def _load(args: argparse.Namespace) -> dict:
     )
 
 
+def _add_viz_args(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("visual diagnostics (written under <run_dir>/viz)")
+    group.add_argument("--video", metavar="N|all", default=None,
+                       help="Debug video per scene (rollout beside score/stage curves): N probe episodes "
+                            "(worst/median/best) or 'all'. Needs ffmpeg.")
+    group.add_argument("--review", metavar="N", type=int, default=None,
+                       help="Contact sheets of probe frames for N episodes per scene. Needs ffmpeg.")
+    group.add_argument("--gallery", action="store_true",
+                       help="gallery.html with per-episode stage curves plus leaderboard.csv.")
+    group.add_argument("--figures", metavar="N", type=int, default=None,
+                       help="Success-condition overlay figures for the N best episodes per scene.")
+    group.add_argument("--viz", action="store_true",
+                       help="Shorthand for --video 3 --gallery.")
+    group.add_argument("--viz-out", default=None, help="Output directory (default: <run_dir>/viz).")
+    group.add_argument("--stride", type=int, default=2, help="Keep every Nth frame in videos.")
+    group.add_argument("--fps", type=int, default=25)
+
+
+def _render_viz(args: argparse.Namespace, run_dir: str, scenes: list[str] | None) -> None:
+    video = args.video
+    gallery = args.gallery
+    if args.viz:
+        video = video or "3"
+        gallery = True
+    if video is None and args.review is None and not gallery and args.figures is None:
+        return
+    from robotarena360.scoring import viz as ra_viz
+
+    written = ra_viz.render_run_visuals(
+        run_dir, out_dir=args.viz_out, scenes=scenes, video=video, review=args.review,
+        gallery=gallery, figures=args.figures, stride=args.stride, fps=args.fps,
+    )
+    for kind, paths in written.items():
+        if paths:
+            print(f"[viz] {kind}: {len(paths)} file(s) under {paths[0].parent if kind != 'gallery' else paths[0].parent}")
+
+
 # ------------------------------------------------------------------ subcommands
 
 
@@ -183,6 +220,11 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     if not args.no_score:
         aggregate(final=True)
+        try:
+            _render_viz(args, rec_dir, scenes)
+        except Exception:
+            traceback.print_exc()
+            print("[ra360] WARNING: visual diagnostics failed; rerun `ra360 score ... --viz`.", file=sys.stderr)
     if failed:
         print(f"\n{len(failed)} scene(s) failed: {' '.join(failed)}", file=sys.stderr)
         return 1
@@ -207,6 +249,7 @@ def cmd_score(args: argparse.Namespace) -> int:
     paths = ra_batch.write_outputs(run_dir, rows, summary)
     print(ra_batch.leaderboard_markdown(summary))
     print(f"[ra360] wrote {paths['episodes']}, {paths['summary']}, {paths['leaderboard']}")
+    _render_viz(args, run_dir, args.scenes)
     return 0
 
 
@@ -231,11 +274,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--fail-fast", action="store_true", help="Stop at the first failing scene.")
     run.add_argument("--no-score", action="store_true",
                      help="Skip the per-run aggregation (episodes.csv / summary.json / leaderboard.md).")
+    _add_viz_args(run)
     run.set_defaults(func=cmd_run)
 
     score = sub.add_parser("score", help="Score a run directory and write its leaderboard.")
     score.add_argument("run_dir", help="results/<run.name>/<policy> (or any folder of rollouts).")
     score.add_argument("--assets-root", default=None)
+    score.add_argument("--scenes", nargs="+", default=None, help="Restrict visual diagnostics to these scenes.")
     score.add_argument("--rescore", action="store_true",
                        help="Ignore existing *_score.json sidecars and re-run the task specs on the npz files.")
     score.add_argument("--scenes-file", default="droid_benchmark",
@@ -243,6 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
     score.add_argument("--min-episodes", type=int, default=4,
                        help="Scenes with fewer episodes mark the summary as provisional.")
     score.add_argument("--setup", default=None, help="Label for the 'setup' column (default: <policy>/<run.name>).")
+    _add_viz_args(score)
     score.set_defaults(func=cmd_score)
 
     show = sub.add_parser("show-config", help="Print the merged configuration.")

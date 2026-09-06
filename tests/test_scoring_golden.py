@@ -74,3 +74,23 @@ def test_batch_reproduces_reference_macro_numbers():
     assert macro["micro_success_rate"] == pytest.approx(lead["micro_sr"], abs=1e-4)
     assert macro["macro_mean_score"] == pytest.approx(lead["macro_score"], abs=1e-4)
     assert macro["solved_scenes"] == lead["solved"]
+
+
+def test_visual_diagnostics_render_for_a_scene(tmp_path):
+    """--video/--review/--gallery/--figures on a three-episode copy of droid7."""
+    import shutil
+
+    from robotarena360.scoring import viz
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg not available")
+    src = f"{REFERENCE_RUN}/gr00t-stock/gr00t"
+    episodes = sorted(glob.glob(f"{src}/droid7_*"))[:2]
+    run_dir = tmp_path / "gr00t"
+    for folder in episodes:
+        shutil.copytree(folder, run_dir / os.path.basename(folder))
+    written = viz.render_run_visuals(run_dir, video=1, review=1, gallery=True, figures=1, stride=16)
+    assert len(written["video"]) == 1 and written["video"][0].stat().st_size > 0
+    assert len(written["review"]) == 1
+    assert (run_dir / "viz" / "gallery.html").exists() and (run_dir / "viz" / "leaderboard.csv").exists()
+    assert {p.name for p in written["figures"]} >= {"map.png", "sweep.png"}

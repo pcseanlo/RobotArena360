@@ -536,4 +536,4 @@ def load_task_module(scene: str):
     """The task *module*, for optional declarations like ``SWEEP`` that are not on the spec."""
     import importlib
 
-    return importlib.import_module(f"tasks.{scene}")
+    return importlib.import_module(f"robotarena360.task_specs.{scene}")

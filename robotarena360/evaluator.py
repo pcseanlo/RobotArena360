@@ -6410,11 +6410,9 @@ def main(argv: list[str] | None = None):
         performance_mode=True
     )
 
-    from eden.options.scenes.worldlabs.modern_kitchen import (
-        ModernKitchenSceneOptions,
-        ModernKitchenSplatOptions,
-    )
-
+    # Do not import eden.options.scenes.worldlabs.modern_kitchen here: its class bodies
+    # instantiate PCDOptions for the kitchen splat, which resolves (and tries to download)
+    # an asset the DROID benchmark never uses. CustomSplatOptions carries no default asset.
     from eden.options.scenes.worldlabs.custom import (
         CustomSplatOptions,
         CustomSceneOptions,

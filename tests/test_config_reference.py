@@ -204,7 +204,7 @@ def test_visual_profile_switch(fake_assets, monkeypatch):
     assert got["--nyx-point-intensity"] == ["30"]
 
 
-def test_scenes_file_default_is_the_21_scene_reference_list(fake_assets, monkeypatch):
+def test_scenes_file_default_is_the_droid_benchmark_list(fake_assets, monkeypatch):
     monkeypatch.setenv("ROBOTARENA360_ASSETS", fake_assets)
     cfg = ra_config.load_config(policy="gr00t")
     scenes = cfg["run"]["scenes"]

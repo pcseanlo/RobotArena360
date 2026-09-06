@@ -1,5 +1,5 @@
-# Reference benchmark scene list (run generic-home-1200-new-gripper-20260818).
-# droid26 is excluded; use droid_22.yaml to include it.
+# RobotArena360 DROID benchmark: the 21 evaluation scenes.
+# droid26 ("Put the marker in the cup") is deliberately excluded from the benchmark.
 scenes:
   - droid2
   - droid4

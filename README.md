@@ -8,7 +8,7 @@ calibration, and the original language instruction. Policies run unchanged behin
 servers; the simulator ([Eden](https://github.com/Kashu7100/Eden) on Genesis, rendered with
 the Nyx path tracer) feeds them the same observations they would receive on the robot.
 
-22 scenes, one command per policy, one YAML that pins every simulation parameter.
+21 scenes, one command per policy, one YAML that pins every simulation parameter.
 
 ## Install
 
@@ -27,7 +27,7 @@ The lab runs everything inside the Eden Apptainer image (`eden.sif`), where the 
 ## Assets
 
 ```bash
-bash scripts/download_assets.sh                   # all 22 scenes, ~4.3 GB
+bash scripts/download_assets.sh                   # all benchmark scenes, ~4.1 GB
 export ROBOTARENA360_ASSETS=$PWD/RobotArena360_assets
 ra360 list-scenes
 ```
@@ -45,7 +45,7 @@ Per scene: `interactable_background_assets/` (trimmed splat + collider), `alignm
 2. Run:
 
 ```bash
-ra360 run --policy gr00t                                  # 21 scenes x 4 episodes, reference settings
+ra360 run --policy gr00t                                  # 21 benchmark scenes x 4 episodes
 ra360 run --policy pi05 --host gpu-node-12 --port 8020    # server on another node
 ra360 run --policy gr00t --scenes droid820 --episodes 1   # smoke test
 ra360 run --policy gr00t --dry-run                        # print merged config + evaluator argv

@@ -15,7 +15,7 @@ run:
   episodes: 4
   max_steps: 1200                  # executed policy actions per episode
   seed: 0                          # informational; the policy server owns its own seed
-  scenes_file: scenes/droid_21.yaml
+  scenes_file: scenes/droid_benchmark.yaml
   scenes: null                     # explicit list overrides scenes_file (also --scenes)
 
 assets:

@@ -11,7 +11,7 @@ line for `gr00t`.
 
 Variants in the same run family: `gr00t-stock`, `molmoact2-stock`, `galaxea-stock`,
 `pi05-stock`, `pi0_fast-stock` (stock arm gains) and `pi05-pi-kpkd`, `pi0_fast-pi-kpkd`
-(`physics.arm_gain_profile: pi-sysid`). 21 scenes (`configs/scenes/droid_21.yaml`),
+(`physics.arm_gain_profile: pi-sysid`). 21 scenes (`configs/scenes/droid_benchmark.yaml`),
 4 episodes per scene in the completing job.
 
 ## Execution

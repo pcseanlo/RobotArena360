@@ -26,6 +26,13 @@ dependencies = [
   "msgpack",
   "pyzmq",
   "huggingface_hub",
+  # Client-side requirements of the Eden policy adapters the evaluator imports
+  # (pi, open_pi_zero, molmoact2, rldx_1, galaxea) that Eden's own pyproject does not
+  # declare: msgpack/json wire encodings and the openpi websocket client.
+  "json-numpy",
+  "msgpack-numpy",
+  "websockets",
+  "openpi-client @ git+https://github.com/Physical-Intelligence/openpi.git#subdirectory=packages/openpi-client",
 ]
 
 [project.optional-dependencies]

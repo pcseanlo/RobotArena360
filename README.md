@@ -39,6 +39,10 @@ uv pip install -e ./RobotArena360
 The torch pin comes after `uv sync`, which resolves Eden's own `torch>=2.9.2` range against
 PyPI; step 2 swaps in the cu130 wheel without touching anything else.
 
+Step 3 also installs the wire-format clients the policy adapters need (`json-numpy`,
+`msgpack-numpy`, `websockets`, and `openpi-client` from the openpi repository); they are
+imported by the evaluator even for policies you do not run.
+
 The lab runs everything inside the Eden Apptainer image (`eden_cuda13.sif`), where steps 2
 and 3 go into the container's venv; see `scripts/slurm/container_env.sh`.
 

@@ -44,5 +44,8 @@ ra360 = "robotarena360.cli:main"
 [tool.setuptools.packages.find]
 include = ["robotarena360*"]
 
+[tool.setuptools.package-data]
+robotarena360 = ["configs/*.yaml", "configs/*.example", "configs/**/*.yaml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

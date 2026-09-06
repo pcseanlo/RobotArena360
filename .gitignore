@@ -22,6 +22,7 @@ RobotArena360_assets/
 
 # Machine-local configuration (copy configs/local.yaml.example)
 configs/local.yaml
+robotarena360/configs/local.yaml
 
 # Editor / tooling
 .claude/

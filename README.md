@@ -54,9 +54,10 @@ ra360 list-scenes
 ```
 
 The download lands in `RobotArena360_assets/` inside the repository, where `ra360` looks by
-default. To keep the assets elsewhere, record the path once in the git-ignored
-`configs/local.yaml` (copy `configs/local.yaml.example`); `--assets-root` and the
-`ROBOTARENA360_ASSETS` variable remain as one-off overrides.
+default. To keep the assets elsewhere, record the path once in a git-ignored `local.yaml`
+(copy `configs/local.yaml.example`), placed at `configs/local.yaml` for an editable install
+or `~/.config/robotarena360/local.yaml` for any install (`RA360_LOCAL_CONFIG` overrides the
+location); `--assets-root` and the `ROBOTARENA360_ASSETS` variable remain as one-off overrides.
 
 The assets live at [pcseanlo/RobotArena360_Assets](https://huggingface.co/datasets/pcseanlo/RobotArena360_Assets).
 Per scene: `interactable_background_assets/` (trimmed splat + collider), `alignment/`

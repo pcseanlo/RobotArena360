@@ -60,7 +60,7 @@ def test_from_arrays_wraps_in_memory_data():
 def test_task_specs_cover_the_benchmark():
     import yaml
 
-    bench = yaml.safe_load(open(Path(__file__).parents[1] / "configs" / "scenes" / "droid_benchmark.yaml"))["scenes"]
+    bench = yaml.safe_load(open(Path(__file__).parents[1] / "robotarena360" / "configs" / "scenes" / "droid_benchmark.yaml"))["scenes"]
     missing = [s for s in bench if not has_task(s)]
     assert not missing, f"benchmark scenes without a task spec: {missing}"
     assert set(bench) <= set(available_tasks())

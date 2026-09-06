@@ -31,11 +31,27 @@ import yaml
 
 from robotarena360 import paths as ra_paths
 
-CONFIGS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs")
+# Shipped with the package so non-editable installs find them; the repository keeps a
+# top-level `configs` symlink to this directory.
+CONFIGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs")
 DEFAULT_CONFIG = "benchmark_default.yaml"
-# Machine-local settings (asset location, output root, server host), git-ignored; merged
-# after the policy block and before --config / --set so it applies to every run.
+# Machine-local settings (asset location, output root, server host), merged after the
+# policy block and before --config / --set so they apply to every run. Looked up in order:
+# $RA360_LOCAL_CONFIG, <configs>/local.yaml (editable installs), ~/.config/robotarena360/local.yaml.
 LOCAL_CONFIG = "local.yaml"
+LOCAL_CONFIG_ENV = "RA360_LOCAL_CONFIG"
+
+
+def local_config_path() -> str | None:
+    candidates = [
+        os.environ.get(LOCAL_CONFIG_ENV),
+        os.path.join(CONFIGS_DIR, LOCAL_CONFIG),
+        os.path.join(os.path.expanduser("~"), ".config", "robotarena360", LOCAL_CONFIG),
+    ]
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return None
 
 # Evaluator model name for each policy config (the pi family shares one adapter).
 POLICY_MODEL_NAMES = {
@@ -211,8 +227,8 @@ def load_config(
         cfg = deep_merge(cfg, load_yaml(_config_file(str(visual_profile), "visual")))
     cfg = deep_merge(cfg, load_yaml(_config_file(policy_name, "policies")))
     set_path(cfg, "policy.name", policy_name)
-    local_path = os.path.join(CONFIGS_DIR, LOCAL_CONFIG)
-    if os.path.isfile(local_path):
+    local_path = local_config_path()
+    if local_path:
         cfg = deep_merge(cfg, load_yaml(local_path))
     cfg = deep_merge(cfg, user_cfg)
     for key, value in override_pairs:

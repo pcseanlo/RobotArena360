@@ -18,17 +18,29 @@ same environment.
 
 ```bash
 # 1. Eden, RobotArena360 branch (brings Genesis, PyTorch and the Nyx renderer)
-git clone -b robotarena360 git@github.com:pcseanlo/Eden.git
-cd Eden && uv sync --extra nyx --extra all && source .venv/bin/activate && cd ..
+git clone -b robotarena360 git@github.com:Kashu7100/Eden.git
+cd Eden
+uv sync --python 3.12 --extra nyx --extra all
+source .venv/bin/activate
+cd ..
 #    (or: pip install -e "./Eden[nyx,all]")
 
-# 2. this package
+# 2. pin PyTorch to the CUDA 13 build the benchmark was validated with
+uv pip install \
+  torch==2.12.1 \
+  torchvision==0.27.1 \
+  --index-url https://download.pytorch.org/whl/cu130
+
+# 3. this package
 git clone git@github.com:pcseanlo/RobotArena360.git
-pip install -e ./RobotArena360
+uv pip install -e ./RobotArena360
 ```
 
-The lab runs everything inside the Eden Apptainer image (`eden.sif`), where step 2 goes into
-the container's venv; see `scripts/slurm/container_env.sh`.
+The torch pin comes after `uv sync`, which resolves Eden's own `torch>=2.9.2` range against
+PyPI; step 2 swaps in the cu130 wheel without touching anything else.
+
+The lab runs everything inside the Eden Apptainer image (`eden_cuda13.sif`), where steps 2
+and 3 go into the container's venv; see `scripts/slurm/container_env.sh`.
 
 ## Assets
 

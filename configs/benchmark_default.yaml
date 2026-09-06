@@ -19,7 +19,8 @@ run:
   scenes: null                     # explicit list overrides scenes_file (also --scenes)
 
 assets:
-  root: ${ROBOTARENA360_ASSETS}    # from scripts/download_assets.sh
+  root: null                       # null = <repo>/RobotArena360_assets (scripts/download_assets.sh default);
+                                   # set once in configs/local.yaml, or ROBOTARENA360_ASSETS / --assets-root
   splat_ply_name: gaussian_trimmed.ply
   scene_type: DROID
   z_plane_offset: 0.01
@@ -78,7 +79,7 @@ recording:
   sim_stats: true
 
 sysid:
-  profile_json: ${assets.root}/_global/sysid/shared_sysid_v2.json
+  profile_json: null               # null = <assets>/_global/sysid/shared_sysid_v2.json
 
 scoring:
   task: true                       # in-process success + staged score per episode (--score-task)

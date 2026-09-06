@@ -55,18 +55,37 @@ REQUIRED_SCENE_FILES = (
 )
 
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_ASSETS_DIRNAME = "RobotArena360_assets"
+DEFAULT_ASSETS_ROOT = os.path.join(REPO_ROOT, DEFAULT_ASSETS_DIRNAME)
+
+
 def resolve_assets_root(explicit: str | None = None) -> str:
-    """Return the assets root from an explicit value or ``ROBOTARENA360_ASSETS``."""
-    root = explicit or os.environ.get(ASSETS_ROOT_ENV)
-    if not root:
-        raise FileNotFoundError(
-            "No assets root: pass assets.root in the config / --assets-root, or set "
-            f"{ASSETS_ROOT_ENV}. Download with scripts/download_assets.sh."
-        )
-    root = os.path.abspath(os.path.expanduser(os.path.expandvars(root)))
-    if not os.path.isdir(root):
-        raise FileNotFoundError(f"Assets root does not exist: {root}")
-    return root
+    """Locate the asset release directory.
+
+    Resolution order: an explicit value (``assets.root`` in the merged config, which
+    ``configs/local.yaml`` can set once, or ``--assets-root``), then the
+    ``ROBOTARENA360_ASSETS`` environment variable, then ``<repo>/RobotArena360_assets``,
+    where ``scripts/download_assets.sh`` puts the download by default.
+    """
+    candidates = [
+        ("assets.root / --assets-root", explicit),
+        (ASSETS_ROOT_ENV, os.environ.get(ASSETS_ROOT_ENV)),
+        ("default", DEFAULT_ASSETS_ROOT),
+    ]
+    for source, value in candidates:
+        if not value:
+            continue
+        root = os.path.abspath(os.path.expanduser(os.path.expandvars(str(value))))
+        if os.path.isdir(root):
+            return root
+        if source != "default":
+            raise FileNotFoundError(f"Assets root from {source} does not exist: {root}")
+    raise FileNotFoundError(
+        f"No assets found. Run scripts/download_assets.sh (default location {DEFAULT_ASSETS_ROOT}), "
+        "or point at an existing download with assets.root in configs/local.yaml, --assets-root, "
+        f"or {ASSETS_ROOT_ENV}."
+    )
 
 
 @dataclass(frozen=True)

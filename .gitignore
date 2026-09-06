@@ -19,6 +19,9 @@ wandb/
 # Downloaded assets (fetch with scripts/download_assets.sh)
 RobotArena360_assets/
 
+# Machine-local configuration (copy configs/local.yaml.example)
+configs/local.yaml
+
 # Editor / tooling
 .claude/
 .vscode/

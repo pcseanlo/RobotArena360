@@ -45,10 +45,14 @@ and 3 go into the container's venv; see `scripts/slurm/container_env.sh`.
 ## Assets
 
 ```bash
-bash scripts/download_assets.sh                   # all benchmark scenes, ~4.1 GB
-export ROBOTARENA360_ASSETS=$PWD/RobotArena360_assets
+bash scripts/download_assets.sh                   # all benchmark scenes, ~4.1 GB -> ./RobotArena360_assets
 ra360 list-scenes
 ```
+
+The download lands in `RobotArena360_assets/` inside the repository, where `ra360` looks by
+default. To keep the assets elsewhere, record the path once in the git-ignored
+`configs/local.yaml` (copy `configs/local.yaml.example`); `--assets-root` and the
+`ROBOTARENA360_ASSETS` variable remain as one-off overrides.
 
 The assets live at [pcseanlo/RobotArena360_Assets](https://huggingface.co/datasets/pcseanlo/RobotArena360_Assets).
 Per scene: `interactable_background_assets/` (trimmed splat + collider), `alignment/`
@@ -159,7 +163,7 @@ ra360 show-config --policy molmoact2
 ## Cluster
 
 ```bash
-export EDEN_CONTAINER=/path/to/eden.sif EDEN_ROOT=/path/to/Eden ROBOTARENA360_ASSETS=/path/to/assets
+export EDEN_CONTAINER=/path/to/eden.sif EDEN_ROOT=/path/to/Eden
 sbatch scripts/slurm/submit_benchmark.sbatch gr00t --host <server-node>
 ```
 

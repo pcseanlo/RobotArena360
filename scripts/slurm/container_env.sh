@@ -7,16 +7,17 @@
 # Required environment:
 #   EDEN_CONTAINER   path to eden.sif
 #   EDEN_ROOT        Eden checkout whose .venv has robotarena360 installed (pip install -e .)
-#   ROBOTARENA360_ASSETS   asset release directory (scripts/download_assets.sh)
 # Optional:
+#   ROBOTARENA360_ASSETS   asset release directory (default: <repo>/RobotArena360_assets)
 #   RA360_ROOT       this repository (default: two levels up from this script)
 #   EXTRA_BINDS      additional "-B host:container" arguments
 set -euo pipefail
 
 : "${EDEN_CONTAINER:?set EDEN_CONTAINER to the eden.sif path}"
 : "${EDEN_ROOT:?set EDEN_ROOT to the Eden checkout}"
-: "${ROBOTARENA360_ASSETS:?set ROBOTARENA360_ASSETS to the asset directory}"
 RA360_ROOT=${RA360_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}
+ROBOTARENA360_ASSETS=${ROBOTARENA360_ASSETS:-$RA360_ROOT/RobotArena360_assets}
+[[ -d "$ROBOTARENA360_ASSETS" ]] || { echo "assets not found at $ROBOTARENA360_ASSETS (run scripts/download_assets.sh or set ROBOTARENA360_ASSETS)" >&2; exit 2; }
 
 mkdir -p "$HOME/.cache/huggingface" "$HOME/.cache/uv" "$HOME/.nv/ComputeCache" "$HOME/.triton"
 apptainer_tmp=${APPTAINER_TMPDIR:-"/tmp/${USER:-ra360}/apptainer-${SLURM_JOB_ID:-manual}"}

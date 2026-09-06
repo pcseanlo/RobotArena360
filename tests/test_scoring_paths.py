@@ -105,3 +105,37 @@ def test_task_mapping_takes_precedence_over_lang_txt(tmp_path, monkeypatch):
     _fake_scene(tmp_path, "droid8", rows_at_root=False)
     load_scene.cache_clear()
     assert load_scene("droid8", 1, root=str(tmp_path)).instruction == "pick up the tape roll"
+
+
+def test_assets_root_resolution_order(tmp_path, monkeypatch):
+    from robotarena360 import paths as ra_paths
+
+    explicit = tmp_path / "explicit"; explicit.mkdir()
+    env_dir = tmp_path / "env"; env_dir.mkdir()
+    monkeypatch.setenv("ROBOTARENA360_ASSETS", str(env_dir))
+    assert ra_paths.resolve_assets_root(str(explicit)) == str(explicit)
+    assert ra_paths.resolve_assets_root(None) == str(env_dir)
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        ra_paths.resolve_assets_root(str(tmp_path / "nope"))
+    monkeypatch.delenv("ROBOTARENA360_ASSETS")
+    monkeypatch.setattr(ra_paths, "DEFAULT_ASSETS_ROOT", str(tmp_path / "default-missing"))
+    with pytest.raises(FileNotFoundError, match="download_assets"):
+        ra_paths.resolve_assets_root(None)
+    default = tmp_path / "default"; default.mkdir()
+    monkeypatch.setattr(ra_paths, "DEFAULT_ASSETS_ROOT", str(default))
+    assert ra_paths.resolve_assets_root(None) == str(default)
+
+
+def test_local_yaml_is_merged_before_user_overrides(tmp_path, monkeypatch):
+    from robotarena360 import config as ra_config
+
+    local = Path(ra_config.CONFIGS_DIR) / ra_config.LOCAL_CONFIG
+    assert not local.exists(), "test needs no real configs/local.yaml present"
+    local.write_text("assets:\n  root: /from/local\nrun:\n  output_root: /from/local/results\n")
+    try:
+        cfg = ra_config.load_config(policy="gr00t")
+        assert cfg["assets"]["root"] == "/from/local"
+        cfg = ra_config.load_config(policy="gr00t", overrides=["assets.root=/from/set"])
+        assert cfg["assets"]["root"] == "/from/set" and cfg["run"]["output_root"] == "/from/local/results"
+    finally:
+        local.unlink()

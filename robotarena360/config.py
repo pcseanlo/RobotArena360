@@ -5,7 +5,8 @@ unchanged; this module owns the readable layer on top of it:
 
 * load ``configs/benchmark_default.yaml``, then the selected visual profile
   (``configs/visual/<name>.yaml``), then the policy block
-  (``configs/policies/<name>.yaml``), then an optional user file, then ``--set``
+  (``configs/policies/<name>.yaml``), then the git-ignored machine-local
+  ``configs/local.yaml`` if present, then an optional user file, then ``--set``
   overrides. Later layers win, dictionaries merge recursively.
 * expand ``${ENV_VAR}`` and ``${section.key}`` references.
 * translate the merged configuration into the evaluator ``argv`` for one scene.
@@ -32,6 +33,9 @@ from robotarena360 import paths as ra_paths
 
 CONFIGS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs")
 DEFAULT_CONFIG = "benchmark_default.yaml"
+# Machine-local settings (asset location, output root, server host), git-ignored; merged
+# after the policy block and before --config / --set so it applies to every run.
+LOCAL_CONFIG = "local.yaml"
 
 # Evaluator model name for each policy config (the pi family shares one adapter).
 POLICY_MODEL_NAMES = {
@@ -207,9 +211,20 @@ def load_config(
         cfg = deep_merge(cfg, load_yaml(_config_file(str(visual_profile), "visual")))
     cfg = deep_merge(cfg, load_yaml(_config_file(policy_name, "policies")))
     set_path(cfg, "policy.name", policy_name)
+    local_path = os.path.join(CONFIGS_DIR, LOCAL_CONFIG)
+    if os.path.isfile(local_path):
+        cfg = deep_merge(cfg, load_yaml(local_path))
     cfg = deep_merge(cfg, user_cfg)
     for key, value in override_pairs:
         set_path(cfg, key, value)
+
+    # Fill in the asset location when the config leaves it to the resolver, so
+    # ${assets.root} references and show-config see the effective path.
+    if not get_path(cfg, "assets.root"):
+        try:
+            set_path(cfg, "assets.root", ra_paths.resolve_assets_root(None))
+        except FileNotFoundError:
+            pass  # reported by the command that actually needs the assets
 
     scenes_file = get_path(cfg, "run.scenes_file")
     if not get_path(cfg, "run.scenes") and scenes_file:
@@ -324,6 +339,10 @@ def build_argv(cfg: Mapping, scene: str, rec_dir: str, assets_root: str | None =
     argv += section_argv(cfg, "nyx")
     argv += section_argv(cfg, "recording")
     argv += section_argv(cfg, "sysid")
+    if get_path(cfg, "sysid.profile_json") is None:
+        default_profile = ra_paths.sysid_profile_json(assets_root)
+        if os.path.isfile(default_profile):
+            argv += ["--sysid-profile-json", default_profile]
     argv += section_argv(cfg, "scoring")
 
     episodes = get_path(cfg, "run.episodes")

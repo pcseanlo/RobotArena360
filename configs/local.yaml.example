@@ -1,0 +1,9 @@
+# Machine-local settings. Copy to configs/local.yaml (git-ignored); it is merged into every
+# run after the policy block, before --config / --set. Any key from benchmark_default.yaml
+# may appear here; these are the ones that usually differ per machine.
+assets:
+  root: /data/shared/RobotArena360_assets   # where scripts/download_assets.sh put the assets
+run:
+  output_root: /scratch/ra360/results       # default ./results
+policy:
+  host: gpu-node-12                          # policy server host, default 127.0.0.1

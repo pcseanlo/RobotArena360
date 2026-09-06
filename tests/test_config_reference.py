@@ -123,6 +123,7 @@ def fake_assets(tmp_path_factory) -> str:
     root = tmp_path_factory.mktemp("ra360_assets")
     (root / "droid2" / "metadata").mkdir(parents=True)
     (root / "_global" / "sysid").mkdir(parents=True)
+    (root / "_global" / "sysid" / "shared_sysid_v2.json").write_text("{}")
     return str(root)
 
 

@@ -29,15 +29,19 @@ apptainer pull eden.sif docker://bungeeee/ubuntu22.04-cuda-uv:latest
 ```
 
 Point the cache and temp directories at local disk, not NFS: the conversion unpacks about
-5 GB of layers. The resulting `eden.sif` is roughly 2.5 GB and is what `EDEN_CONTAINER`
-should point to.
+5 GB of layers and takes around 9 minutes. The resulting `eden.sif` is about 4.6 GB and is
+what `EDEN_CONTAINER` should point to.
 
 Sanity-check the image against the node's GPU before installing anything:
 
 ```bash
-apptainer exec --nv eden.sif nvidia-smi
-apptainer exec --nv eden.sif bash -lc 'nvcc --version | tail -1; uv --version; python3 --version'
+apptainer exec --nv --no-home eden.sif nvidia-smi
+apptainer exec --nv --no-home eden.sif bash -c 'nvcc --version | tail -1; uv --version; python3 --version'
+# expected on the 22.04 image: Build cuda_12.4 ..., uv 0.9.x, Python 3.10.12
 ```
+
+Use `--no-home` for these checks: with the home directory mounted, a login shell can pick up
+a host-side Python or venv on `PATH` and report the wrong interpreter.
 
 ## 2. Create the Eden venv inside the container
 

@@ -70,7 +70,7 @@ geometry. The collision, contact, and dynamics profiles plus quality metrics
 are embedded in simulation stats and written beside passive diagnostic results.
 
 `OPERATION_SURFACE_PHYSICS_MODE` selects `auto`, `polygon`, `legacy`, or `off`.
-`SIM_TIMING_PROFILE=legacy` reproduces the old 5 ms / 2-substep timing for
+`physics.sim_timing_profile: legacy-2p5ms` reproduces the old 5 ms / 2-substep timing for
 diagnostics only; production keeps 4 ms / 4 substeps / decimation 16. Run
 `run_physics_stability_ab.sh` for the five-second `droid41`, `droid950`, and
 `droid8` matrix. Each run emits per-physics-step NPZ data plus a JSON summary of

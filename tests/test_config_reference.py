@@ -35,7 +35,7 @@ REFERENCE_GR00T_STOCK_DROID2 = shlex.split(
     --init-collision-clearance 0.005 --object-support-clearance 0.0005
     --init-collision-footprint-margin 0.015 --init-collision-surface-normal-z 0.75
     --operation-surface-collision-thickness 0.03 --operation-surface-contact-profile default
-    --sim-timing-profile current
+    --sim-timing-profile stable-1ms
     --object-collision-profile detailed --object-contact-profile default
     --object-collision-legacy-face-num 1000 --object-collision-decompose-error-threshold 0.05
     --object-collision-coacd-threshold 0.03 --object-mass-floor 0.03

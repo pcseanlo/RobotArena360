@@ -3496,7 +3496,9 @@ GRIPPER_COLLISION_PROFILES: dict[str, list[str]] = {
     "all": [".*"],
 }
 
-WRIST_CAMERA_PROFILES = ("current", "cloak-droid-mean")
+# Wrist camera mounts: robot-default = the mount baked into the robot config;
+# cloak-droid-mean = CLOAK silhouette-calibrated DROID mean (benchmark setting).
+WRIST_CAMERA_PROFILES = ("robot-default", "cloak-droid-mean")
 FRANKA_50HZ_POLICY_MODELS = {
     "pi",
     "galaxea",
@@ -3517,7 +3519,7 @@ def resolve_gripper_collision_patterns(profile: str) -> list[str]:
 
 def resolve_wrist_camera_mount(robot_cfg: dict, profile: str) -> dict[str, object]:
     """Resolve a named wrist-camera mount in Eden link/camera conventions."""
-    if profile == "current":
+    if profile == "robot-default":
         return {
             "profile": profile,
             "attach_entity_name": robot_cfg["wrist_attach_entity"],
@@ -3544,11 +3546,17 @@ def resolve_wrist_camera_mount(robot_cfg: dict, profile: str) -> dict[str, objec
     raise ValueError(f"Unknown wrist camera profile: {profile}")
 
 
+# Franka plant timing profiles: rigid step / substeps / controller decimation.
+#   stable-1ms    4 ms, 4 substeps (1 ms effective), decimation 5 -> 50 Hz plant. Benchmark setting.
+#   legacy-2p5ms  5 ms, 2 substeps (2.5 ms effective), decimation 13. Pre-August-2026 A/B only.
+SIM_TIMING_PROFILES = ("stable-1ms", "legacy-2p5ms")
+
+
 def resolve_sim_timing(
     model: str,
     robot_name: str,
     requested_substeps: int | None = None,
-    timing_profile: str = "current",
+    timing_profile: str = "stable-1ms",
 ) -> tuple[float, int, int]:
     """Return ``(sim_dt, sim_substeps, decimation)`` for policy execution.
 
@@ -3556,9 +3564,9 @@ def resolve_sim_timing(
     than 1 ms. Decimation is adjusted independently so adopting that constraint
     does not materially change the policy control cadence.
     """
-    if timing_profile not in {"current", "legacy"}:
+    if timing_profile not in SIM_TIMING_PROFILES:
         raise ValueError(f"Unknown simulation timing profile: {timing_profile}")
-    if robot_name == "franka" and timing_profile == "legacy":
+    if robot_name == "franka" and timing_profile == "legacy-2p5ms":
         sim_dt = 0.005
         sim_substeps = 2
         decimation = 67 if model == "molmoact" else 13
@@ -3593,7 +3601,7 @@ def resolve_sim_timing(
 
     if (
         robot_name == "franka"
-        and timing_profile == "current"
+        and timing_profile == "stable-1ms"
         and sim_dt / sim_substeps > 0.001 + 1e-12
     ):
         raise ValueError(
@@ -5251,9 +5259,10 @@ def main(argv: list[str] | None = None):
     parser.add_argument(
         "--wrist-camera-profile",
         choices=WRIST_CAMERA_PROFILES,
-        default="current",
-        help="Wrist mount calibration. cloak-droid-mean uses CLOAK's silhouette-calibrated "
-             "DROID mean converted to Eden camera conventions.",
+        default="cloak-droid-mean",
+        help="Wrist mount calibration. cloak-droid-mean (benchmark setting) uses CLOAK's "
+             "silhouette-calibrated DROID mean converted to Eden camera conventions; "
+             "robot-default uses the mount baked into the robot config.",
     )
     parser.add_argument(
         "--wrist-render-scale",
@@ -5509,9 +5518,10 @@ def main(argv: list[str] | None = None):
                         help="Override model-specific Genesis rigid substeps. Franka DROID requires >= 4.")
     parser.add_argument(
         "--sim-timing-profile",
-        choices=["current", "legacy"],
-        default="current",
-        help="Use current stable 1 ms DROID timing or reproduce the legacy 2.5 ms timing for A/B only.",
+        choices=SIM_TIMING_PROFILES,
+        default="stable-1ms",
+        help="Franka plant timing. stable-1ms: 4 ms rigid step with 4 substeps (1 ms effective) and a 50 Hz "
+             "controller clock, the benchmark setting. legacy-2p5ms: the old 5 ms / 2-substep timing, for A/B only.",
     )
     parser.add_argument(
         "--noslip-iterations",
@@ -6666,11 +6676,11 @@ def main(argv: list[str] | None = None):
     separate_policy_clock_enabled = (
         args.model in FRANKA_50HZ_POLICY_MODELS
         and robot_cfg["name"] == "franka"
-        and args.sim_timing_profile == "current"
+        and args.sim_timing_profile == "stable-1ms"
     )
     if args.render_cadence == "action" and not separate_policy_clock_enabled:
         parser.error(
-            "--render-cadence action requires the current Franka 50 Hz timing profile "
+            "--render-cadence action requires the stable-1ms Franka 50 Hz timing profile "
             "with a separate policy clock."
         )
     if args.settle_gate:

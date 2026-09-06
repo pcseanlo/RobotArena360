@@ -181,7 +181,7 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             "wrist_quat": (1.0, 0.0, 0.0, 0.0),
         }
 
-        current = self.evaluator.resolve_wrist_camera_mount(robot_cfg, "current")
+        current = self.evaluator.resolve_wrist_camera_mount(robot_cfg, "robot-default")
         cloak = self.evaluator.resolve_wrist_camera_mount(
             robot_cfg, "cloak-droid-mean"
         )
@@ -724,7 +724,7 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             self.evaluator.resolve_sim_timing("pi", "franka", requested_substeps=1)
 
         self.assertEqual(
-            self.evaluator.resolve_sim_timing("pi", "franka", timing_profile="legacy"),
+            self.evaluator.resolve_sim_timing("pi", "franka", timing_profile="legacy-2p5ms"),
             (0.005, 2, 13),
         )
 

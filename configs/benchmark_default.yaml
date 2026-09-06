@@ -28,7 +28,7 @@ physics:
   arm_gain_profile: stock          # stock | pi-sysid | non-pi-sysid | shared-sysid-v2 | ...
   arm_action_delay_steps: 2        # 40 ms receiver FIFO at 50 Hz
   droid_reset_profile: generic-home  # generic-home | recorded (needs metadata/joints*.npy)
-  sim_timing_profile: current      # 4 ms / 4 substeps / decimation 5 -> 50 Hz plant
+  sim_timing_profile: stable-1ms   # 4 ms / 4 substeps (1 ms effective) / decimation 5 -> 50 Hz plant; or legacy-2p5ms
   use_weld: true
   weld_gripper_threshold: 0.5
   noslip_iterations: 5
@@ -61,7 +61,7 @@ render:
   splat_backend: nyx
   render_cadence: action           # render once per policy action; physics stays at 50 Hz
   visual_profile: photoreal        # configs/visual/<name>.yaml: photoreal | legacy_flat
-  wrist_camera_profile: cloak-droid-mean
+  wrist_camera_profile: cloak-droid-mean   # or robot-default (mount baked into the robot config)
   shadow:
     mode: native-catcher
     composite_strength: 1.2

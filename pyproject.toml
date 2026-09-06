@@ -9,7 +9,7 @@ description = "RobotArena360: evaluate VLA policies in interactable Gaussian-spl
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Sean Lo", email = "pangchil@andrew.cmu.edu" }]
+authors = [{ name = "Pang-Chi Lo", email = "pangchil@andrew.cmu.edu" }]
 dependencies = [
   # Simulator stack. Eden pins genesis-world, torch, torchvision, numpy and scipy;
   # the `nyx` extra brings the Nyx path tracer used for photoreal splat rendering

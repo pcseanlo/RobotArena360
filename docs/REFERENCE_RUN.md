@@ -19,7 +19,7 @@ Variants in the same run family: `gr00t-stock`, `molmoact2-stock`, `galaxea-stoc
 | Item | Value |
 |---|---|
 | Robot | Franka Research 3 + Robotiq 2F-85, DROID exterior + wrist cameras |
-| Plant timing | `sim_dt` 4 ms, 4 substeps, decimation 5 -> 50 Hz (`--sim-timing-profile current`) |
+| Plant timing | `sim_dt` 4 ms, 4 substeps, decimation 5 -> 50 Hz (`--sim-timing-profile stable-1ms`) |
 | Executed policy actions | 1200 (`run.max_steps`) |
 | Episodes per scene | 4 (`run.episodes`) |
 | Reset pose | `generic-home` (built-in), not the recorded DROID frame |

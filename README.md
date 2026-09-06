@@ -12,17 +12,23 @@ the Nyx path tracer) feeds them the same observations they would receive on the 
 
 ## Install
 
-Python 3.11+ with CUDA. Eden (and through it Genesis, PyTorch and Nyx) is a dependency of
-this package, so a single install pulls the whole stack:
+Python 3.11+ with CUDA. Two repositories: the simulator (Eden, branch `robotarena360`, which
+carries the DROID policy adapters and placement terms) and this package, installed into the
+same environment.
 
 ```bash
-git clone https://github.com/pcseanlo/RobotArena360.git
-cd RobotArena360
-pip install -e .          # or: uv pip install -e .
+# 1. Eden, RobotArena360 branch (brings Genesis, PyTorch and the Nyx renderer)
+git clone -b robotarena360 git@github.com:pcseanlo/Eden.git
+cd Eden && uv sync --extra nyx --extra all && source .venv/bin/activate && cd ..
+#    (or: pip install -e "./Eden[nyx,all]")
+
+# 2. this package
+git clone git@github.com:pcseanlo/RobotArena360.git
+pip install -e ./RobotArena360
 ```
 
-The lab runs everything inside the Eden Apptainer image (`eden.sif`), where the same
-`pip install -e .` goes into the container's venv; see `scripts/slurm/container_env.sh`.
+The lab runs everything inside the Eden Apptainer image (`eden.sif`), where step 2 goes into
+the container's venv; see `scripts/slurm/container_env.sh`.
 
 ## Assets
 
@@ -105,7 +111,6 @@ robotarena360/            package
 configs/                  benchmark_default.yaml, policies/, visual/, scenes/
 scripts/                  download_assets.sh, upload_assets_to_hf.sh, slurm/
 docs/                     REFERENCE_RUN.md, POLICY_SERVERS.md, GAUSSIAN_SHADOWS.md, SIMULATION_STABILITY.md
-eden_fork/                patch + instructions for the Eden branch this package depends on
 tests/                    pytest (config golden test + unit tests of the physics/render helpers)
 ```
 

@@ -11,19 +11,17 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Pang-Chi Lo", email = "pangchil@andrew.cmu.edu" }]
 dependencies = [
-  # Simulator stack. Eden pins genesis-world, torch, torchvision, numpy and scipy;
-  # the `nyx` extra brings the Nyx path tracer used for photoreal splat rendering
-  # and `all` brings plyfile/viser/pyzmq. Pinned to the RobotArena360 branch of the
-  # Eden fork, which carries the DROID policy adapters (pi, gr00t, molmoact2, rldx,
-  # galaxea, cosmos3) and the placement/welding terms the evaluator imports.
-  "eden[nyx,all] @ git+https://github.com/pcseanlo/Eden.git@robotarena360",
-  # Evaluator-side requirements not already pulled in by Eden.
+  # The simulator stack (Eden, and through it Genesis, PyTorch, Nyx) is installed
+  # separately from the RobotArena360 branch of Eden; see README "Install". It is not
+  # declared here because Eden pins git dependencies and uv resolver overrides that
+  # should be installed from its own checkout.
   "pyyaml",
   "trimesh",
   "shapely",
   "opencv-python",
   "imageio",
   "msgpack",
+  "pyzmq",
   "huggingface_hub",
 ]
 

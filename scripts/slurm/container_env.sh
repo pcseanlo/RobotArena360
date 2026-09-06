@@ -22,6 +22,10 @@ mkdir -p "$HOME/.cache/huggingface" "$HOME/.cache/uv" "$HOME/.nv/ComputeCache" "
 apptainer_tmp=${APPTAINER_TMPDIR:-"/tmp/${USER:-ra360}/apptainer-${SLURM_JOB_ID:-manual}"}
 mkdir -p "$apptainer_tmp"
 
+# The command is forwarded through APPTAINERENV_* (plain --env splits on commas).
+export APPTAINERENV_RA360_CMD
+APPTAINERENV_RA360_CMD=$(printf '%q ' "$@")
+
 # shellcheck disable=SC2086
 exec apptainer exec --nv \
   --unsquash \
@@ -40,7 +44,6 @@ exec apptainer exec --nv \
   --env "UV_CACHE_DIR=$HOME/.cache/uv" \
   --env "ROBOTARENA360_ASSETS=$ROBOTARENA360_ASSETS" \
   --env "RA360_ROOT=$RA360_ROOT" \
-  --env "RA360_CMD=$(printf '%q ' "$@")" \
   "$EDEN_CONTAINER" \
   bash -lc '
     set -eo pipefail

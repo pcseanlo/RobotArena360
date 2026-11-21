@@ -1249,8 +1249,11 @@ def apply_poses(env, placed: list[PlacedPose]) -> list[str]:
         if entity is None:
             missing.append(pose.safe_key)
             continue
-        entity.set_pos(tuple(float(v) for v in pose.pos), relative=False)
-        entity.set_quat(tuple(float(v) for v in pose.quat_wxyz), relative=False)
+        # Sampled poses are declared root poses (the default_root_pos frame). relative=False would
+        # write the solver frame, which Genesis offsets by each free body's inertial alignment, so
+        # objects would land shifted by their CoM offset (Genesis RigidEntity.set_pos, ``relative``).
+        entity.set_pos(tuple(float(v) for v in pose.pos), relative=True)
+        entity.set_quat(tuple(float(v) for v in pose.quat_wxyz), relative=True)
     return missing
 
 

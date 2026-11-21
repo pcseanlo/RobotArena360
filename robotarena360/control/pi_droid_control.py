@@ -91,7 +91,7 @@ FRANKA_ARM_GAIN_PROFILES: dict[str, FrankaArmGainProfile] = {
         name="stock",
         kp=(4500.0, 4500.0, 3500.0, 3500.0, 2000.0, 2000.0, 2000.0),
         kd=(450.0, 450.0, 350.0, 350.0, 200.0, 200.0, 200.0),
-        source="Eden FrankaResearch3 defaults",
+        source="Eden FrankaEmikaPandaNoHand defaults (same values as FrankaResearch3)",
         action_delay_steps=0,
     ),
     "shared-sysid-v3-balanced": FrankaArmGainProfile(

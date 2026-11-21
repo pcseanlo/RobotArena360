@@ -183,6 +183,47 @@ class CollisionMeshCropTests(unittest.TestCase):
             self.assertEqual(cached.load_front, IDENTITY_FRONT)
             self.assertTrue(cached.baked_world_space)
 
+    def test_shipped_crop_built_on_another_machine_is_reused_not_rebuilt(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mesh_path = _write_mesh(
+                os.path.join(tmp, "wide_box.glb"),
+                trimesh.creation.box(extents=(3.0, 3.0, 1.0)),
+            )
+            kwargs = dict(
+                scene_name="unit",
+                scene_scale=1.0,
+                root_pos=(0.1, 0.2, 0.3),
+                root_quat_wxyz=(1.0, 0.0, 0.0, 0.0),
+                cache_dir=tmp,
+                radius=0.8,
+                z_min=-0.2,
+                z_max=0.6,
+                sides=16,
+            )
+            built = build_reachable_collision_mesh(mesh_path, **kwargs)
+            meta_path = built.mesh_path + ".json"
+            with open(meta_path, encoding="utf-8") as handle:
+                shipped = json.load(handle)
+            # As the asset release ships it: built from the same mesh, at another path and time.
+            shipped["source"] = "/elsewhere/eden/assets/echo2/unit/collider.glb"
+            shipped["source_mtime_ns"] = 1
+            with open(meta_path, "w", encoding="utf-8") as handle:
+                json.dump(shipped, handle)
+            shipped_bytes = open(built.mesh_path, "rb").read()
+
+            reused = build_reachable_collision_mesh(mesh_path, **kwargs)
+
+            self.assertEqual(reused.reason, "cache")
+            self.assertEqual(open(built.mesh_path, "rb").read(), shipped_bytes)
+            with open(meta_path, encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle)["source"], shipped["source"])
+
+            # A different crop parameter still rebuilds.
+            rebuilt = build_reachable_collision_mesh(mesh_path, **{**kwargs, "radius": 0.7})
+            self.assertNotEqual(rebuilt.reason, "cache")
+
     def test_empty_crop_falls_back_to_original_mesh(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             mesh = trimesh.creation.box(extents=(0.2, 0.2, 0.2))

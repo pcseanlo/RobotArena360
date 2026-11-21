@@ -7,10 +7,12 @@ scene droid2, reconstructed from the frozen launcher chain
 evaluate_all_nyxsplat.sh -> evaluate_with_nyxsplat.sh) with argparse last-wins applied to
 the flags those scripts emitted more than once. See docs/REFERENCE_RUN.md.
 
-Only the asset-path flags are allowed to differ: the release layout replaces
+Only the asset-path flags and the object settle are allowed to differ: the release layout replaces
 ``--scene_data_dir/--result/--scene_scale/--operation_surface_json/
 --operation_surface_render_receiver_json`` with ``--scene-root`` (the evaluator derives the
-same files from it) and adds ``--sysid-profile-json``.
+same files from it) and adds ``--sysid-profile-json``. Flags the evaluator no longer has are
+listed in ``RETIRED_FLAGS`` with the reason. The release ships the GPT6 layout-refiner poses, so it
+also adds the reset-time object settle that layout was validated with (``GPT6_LAYOUT_FLAGS``).
 """
 
 from __future__ import annotations
@@ -82,6 +84,15 @@ LEGACY_PATH_FLAGS = {
     "--operation_surface_render_receiver_json",
     "--rec_dir",
 }
+# Reference-run flags the evaluator no longer accepts. The GR00T gripper latch moved into
+# Eden's env gripper term, which applies NVIDIA's per-action > 0.5 rule (main_gr00t.py) with
+# no settings, so the reference run's GR00T gripper behaviour no longer reproduces.
+RETIRED_FLAGS = {
+    "--gr00t-gripper-mode",
+    "--gr00t-gripper-open-threshold",
+    "--gr00t-gripper-close-threshold",
+    "--gr00t-gripper-hold-steps",
+}
 NEW_FLAGS_WITH_DEFAULT_EQUIVALENT = {
     "--scene-root": None,
     "--sysid-profile-json": None,
@@ -89,6 +100,19 @@ NEW_FLAGS_WITH_DEFAULT_EQUIVALENT = {
     "--droid-reset-profile": "generic-home",  # evaluator default, logged as source=built-in
     "--score-task": None,                  # in-process task scoring (added by this release)
     "--score-rubric-tag": None,
+}
+
+
+# The GPT6 layout run (layout_eval/generic-home-1200-gpt6-yaw45-20260913) settled the objects at
+# every reset (upright hold 20 steps, 150 steps in all) and mounted the Robotiq at +45 deg yaw. The release adds hold-until-rest because
+# its poses load above their resting height (see robotarena360/physics/object_settle.py).
+GPT6_LAYOUT_FLAGS = {
+    "--object-settle-on-reset": [],
+    "--object-settle-mode": ["upright"],
+    "--object-settle-hold-steps": ["20"],
+    "--object-settle-steps": ["150"],
+    "--object-settle-hold-until-rest": [],
+    "--gripper-mount-yaw-deg": ["45"],  # the run's --gripper-mount-yaw-deg=45 (wrist camera follows)
 }
 
 
@@ -136,13 +160,18 @@ def test_default_config_reproduces_gr00t_stock_reference(fake_assets, monkeypatc
     want = _as_dict(ra_config.dedupe_last_wins(REFERENCE_GR00T_STOCK_DROID2))
 
     for flag, values in want.items():
+        if flag in RETIRED_FLAGS:
+            assert flag not in got, f"retired {flag} is still emitted"
+            continue
         if flag in LEGACY_PATH_FLAGS:
             continue
         assert flag in got, f"missing {flag}"
         assert _norm(got[flag]) == _norm(values), f"{flag}: {got[flag]} != {values}"
 
-    unexpected = set(got) - set(want) - set(NEW_FLAGS_WITH_DEFAULT_EQUIVALENT)
+    unexpected = set(got) - set(want) - set(NEW_FLAGS_WITH_DEFAULT_EQUIVALENT) - set(GPT6_LAYOUT_FLAGS)
     assert not unexpected, f"flags not in the reference run: {sorted(unexpected)}"
+    for flag, values in GPT6_LAYOUT_FLAGS.items():
+        assert got.get(flag) == values, f"{flag}: {got.get(flag)} != {values}"
     for flag, value in NEW_FLAGS_WITH_DEFAULT_EQUIVALENT.items():
         if value is not None:
             assert got[flag] == [value]
@@ -185,6 +214,7 @@ def test_overrides_and_bool_negation(fake_assets, monkeypatch):
             "physics.use_weld=false",
             "nyx.denoise=false",
             "physics.object_collision_decimate=true",
+            "physics.object_settle.on_reset=false",
             "run.episodes=1",
             "run.scenes=[droid820]",
         ],
@@ -195,6 +225,7 @@ def test_overrides_and_bool_negation(fake_assets, monkeypatch):
     assert "--no-weld" in got and "--use-weld" not in got
     assert "--no-nyx-denoise" in got and "--nyx-denoise" not in got
     assert "--object-collision-decimate" in got
+    assert "--no-object-settle-on-reset" in got and "--object-settle-on-reset" not in got
     assert got["--episodes"] == ["1"]
 
 

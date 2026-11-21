@@ -40,6 +40,9 @@ def _install_sim_stubs() -> None:
     genesis = _ensure_module("genesis")
     genesis.cpu = object()
     genesis.gpu = object()
+    genesis_typing = _ensure_module("genesis.typing")
+    if not hasattr(genesis_typing, "Vec3FType"):
+        genesis_typing.Vec3FType = tuple
 
     torch = _ensure_module("torch")
     torch.Tensor = type("Tensor", (), {})
@@ -48,6 +51,7 @@ def _install_sim_stubs() -> None:
     eden.robots = types.SimpleNamespace(
         WidowX250=_Dummy,
         FrankaResearch3=_Dummy,
+        FrankaEmikaPandaNoHand=_Dummy,
         Robotiq2f85=_Dummy,
         Droid=_Dummy,
     )
@@ -57,8 +61,8 @@ def _install_sim_stubs() -> None:
         "eden.utils.configs": ["EdenNyxSplatConfig", "EdenSplatRLConfig"],
         "eden.options.envs": ["EnvOptions"],
         "eden.options.camera": ["CameraOptions", "CamerasOptions"],
-        "eden.options.entities": ["EntityOptions", "PlaneOptions", "BoxOptions"],
-        "eden.options.splat": ["PCDOptions"],
+        "eden.options.entities": ["EntityOptions", "PlaneOptions", "BoxOptions", "SceneOptions"],
+        "eden.options.splat": ["PCDOptions", "SplatOptions"],
         "eden.options.materials": ["RigidMaterialOptions"],
         "eden.options.surfaces": [
             "BSDFSurfaceOptions",
@@ -69,7 +73,6 @@ def _install_sim_stubs() -> None:
         "eden.options.managers.observations": ["ObservationManagerOptions"],
         "eden.extensions.policies.base": ["PolicyBase"],
         "eden.extensions.policies.open_pi_zero.policy": ["OpenPiZeroPolicy"],
-        "eden.extensions.policies.pi.policy": ["PiPolicy"],
         "eden.extensions.policies.molmoact.policy": ["MolmoActPolicy"],
         "eden.extensions.policies.molmoact2.policy": ["MolmoAct2Policy"],
         "eden.extensions.policies.gr00t.policy": ["Gr00tPolicy"],
@@ -85,6 +88,13 @@ def _install_sim_stubs() -> None:
     _ensure_module("eden.extensions.policies.rldx_1.setups").SETUP_REGISTRY = {
         "droid_eef_delta": _Dummy,
     }
+    _ensure_module("eden.extensions.policies.pi.policy").PiPolicy = type(
+        "PiPolicy", (_Dummy,), {"SETUP_REGISTRY": {}}
+    )
+    pi_setups = _ensure_module("eden.extensions.policies.pi.setups")
+    pi_setups.DROID_CONTROL_PERIOD_S = 1.0 / 15.0
+    pi_setups.DroidSetup = type("DroidSetup", (_Dummy,), {})
+    pi_setups.DroidJointPositionSetup = type("DroidJointPositionSetup", (_Dummy,), {})
 
 
 class WorldLabEvaluatePlacementTests(unittest.TestCase):
@@ -189,7 +199,32 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
         self.assertEqual(current["attach_entity_name"], "gripper")
         self.assertEqual(cloak["attach_entity_name"], "robot")
         self.assertEqual(cloak["attach_link_name"], "attachment")
-        self.assertEqual(cloak["attach_offset"], (0.070, -0.026, 0.013))
+        # The upstream evaluator retuned the CLOAK mean (0.070, -0.026, 0.013) to this offset; every
+        # benchmark run since uses it.
+        self.assertEqual(cloak["attach_offset"], (0.080, -0.026, 0.005))
+
+    def test_wrist_mount_yaw_turns_the_cloak_mount_with_the_gripper(self) -> None:
+        robot_cfg = {"name": "franka"}
+        cloak45 = self.evaluator.resolve_wrist_camera_mount(robot_cfg, "cloak-droid-mean", mount_yaw_deg=45.0)
+        # Logged by the GPT6 layout run (generic-home-1200-gpt6-yaw45-20260913, --gripper-mount-yaw-deg=45).
+        np.testing.assert_allclose(cloak45["attach_offset"], (0.07495331880577405, 0.038183766184073556, 0.005))
+        np.testing.assert_allclose(
+            cloak45["attach_quat"],
+            (0.050231841386266775, 0.37106357307753896, 0.9149676467809831, 0.15040585767497533),
+            atol=1e-6,
+        )
+        self.assertEqual(cloak45["mount_yaw_deg"], 45.0)
+        unrotated = self.evaluator.resolve_wrist_camera_mount(robot_cfg, "cloak-droid-mean", mount_yaw_deg=0.0)
+        self.assertEqual(unrotated["attach_offset"], (0.080, -0.026, 0.005))
+        self.assertNotIn("mount_yaw_deg", unrotated)
+
+    def test_gripper_mount_yaw_sets_the_droid_weld_quat(self) -> None:
+        stock = self.evaluator.build_robot("franka", "pi")
+        self.assertFalse(hasattr(stock["robot"], "attach_quat"))
+        self.assertEqual(stock["gripper_mount_yaw_deg"], 0.0)
+        yawed = self.evaluator.build_robot("franka", "pi", gripper_mount_yaw_deg=45.0)
+        np.testing.assert_allclose(yawed["robot"].attach_quat, (np.cos(np.pi / 8), 0.0, 0.0, np.sin(np.pi / 8)))
+        self.assertEqual(yawed["gripper_mount_yaw_deg"], 45.0)
 
     def test_cloak_wrist_profile_rejects_widowx(self) -> None:
         with self.assertRaisesRegex(ValueError, "requires the Franka DROID"):
@@ -265,6 +300,10 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             np.array(["base,left_pad", ""]),
             np.array(["left_pad", "base"]),
         ]
+        # contact_summary() also derives open-gripper-carry evidence; a closed gripper keeps it neutral.
+        recorder.gripper_closedness = [1.0, 1.0]
+        recorder.object_pos = [np.zeros((2, 3)), np.zeros((2, 3))]
+        recorder.ee_pos = [np.zeros(3), np.zeros(3)]
 
         summary = recorder.contact_summary()
 
@@ -588,6 +627,8 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             self.assertEqual(len(geoms), 1)
             self.assertEqual(geoms[0].get("type"), "box")
             self.assertEqual(geoms[0].get("size"), "0.00155 0.01055 0.01555")
+            # Contact attributes are explicit, so Eden's newer pad_box asset (friction 1.2) gets the same pads.
+            self.assertEqual(geoms[0].get("friction"), "0.65 0.005 0.0001")
 
     def test_recorded_droid_reset_loads_first_untrimmed_joint_frame(self) -> None:
         expected = np.array([-0.15, -0.39, -0.03, -2.16, -0.17, 1.81, 0.08])
@@ -732,8 +773,9 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
         )
 
     def test_pi_policy_clock_preserves_eight_action_horizon_at_50hz(self) -> None:
+        # Eden's pi DROID setups execute one row per DROID control step (1/15 s).
         clock = self.evaluator.PolicyActionClock(
-            action_period_s=0.064,
+            action_period_s=self.evaluator.DROID_CONTROL_PERIOD_S,
             control_dt_s=0.020,
         )
         consumed = []
@@ -743,7 +785,7 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             clock.advance()
 
         self.assertEqual([item["action_index"] for item in consumed], list(range(8)))
-        self.assertAlmostEqual(clock.next_action_time_s, 0.512)
+        self.assertAlmostEqual(clock.next_action_time_s, 8.0 / 15.0)
         self.assertGreater(consumed[-1]["actual_time_s"], 0.16)
         self.assertTrue(
             all(
@@ -787,7 +829,7 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             call_endpoint=lambda *args, **kwargs: config,
         )
         setup = types.SimpleNamespace(
-            _image_history={"primary": [], "wrist": []},
+            _history={"primary": [], "wrist": []},  # RldxDroidEefSetup's FrameHistory per key
             action_keys=(
                 "end_effector_position",
                 "end_effector_rotation",
@@ -803,9 +845,9 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
             video_stride=2,
         )
         policy = types.SimpleNamespace(
-            _client=client,
+            _transport=client,
             _setup=setup,
-            _pred_action_horizon=16,
+            pred_action_horizon=16,  # resolved from the setup by SetupClientMixin
             policy_setup="droid_eef_delta",
         )
 
@@ -825,16 +867,9 @@ class WorldLabEvaluatePlacementTests(unittest.TestCase):
     def test_official_velocity_profile_keeps_filters_off(self) -> None:
         profile = self.evaluator.PI_DROID_PROFILES["official_droid"]
         self.assertEqual(profile.controller, "velocity")
-        self.assertEqual(profile.action_period_s, 0.064)
         self.assertEqual(profile.exec_horizon, 8)
         self.assertIsNone(profile.velocity_lag)
         self.assertIsNone(profile.velocity_compensation)
-
-    def test_action_scale_accepts_slurm_safe_colon_vector(self) -> None:
-        parsed = self.evaluator.parse_pi_droid_action_scale(
-            "0.8:0.81:0.82:0.83:0.84:0.85:0.86"
-        )
-        self.assertEqual(parsed, (0.8, 0.81, 0.82, 0.83, 0.84, 0.85, 0.86))
 
     def test_action_snapshot_is_copied_for_delay_safe_telemetry(self) -> None:
         raw = np.arange(7, dtype=np.float32)

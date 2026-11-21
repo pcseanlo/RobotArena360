@@ -5,10 +5,7 @@
 policy:
   port: 5556
   ready_timeout_s: 1800
-  gr00t:                            # -> --gr00t-gripper-*
-    mode: stabilized-chunk          # official-per-action | stabilized-chunk
-    open_threshold: 0.5
-    close_threshold: 0.5
-    hold_steps: 0
+  # Gripper: Eden's GR00T DROID setup applies NVIDIA's per-action > 0.5 rule (main_gr00t.py)
+  # and executes 15 of each chunk's actions at 15 Hz; there is nothing to configure here.
   pi_droid:
     temporal_ensemble_steps: 0      # emitted unconditionally by the reference launcher

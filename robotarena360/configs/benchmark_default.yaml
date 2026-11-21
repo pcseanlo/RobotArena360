@@ -34,6 +34,8 @@ physics:
   weld_gripper_threshold: 0.5
   noslip_iterations: 5
   gripper_collision_profile: high-fidelity-eef
+  gripper_mount_yaw_deg: 45        # Robotiq one 45-degree bolt position from Eden's stock weld, as on the
+                                   # real DROID rig (measured on droid2) and in the GPT6 layout run
   object_mass_floor: 0.03
   object_contact_profile: default
   object_collision_profile: detailed
@@ -47,6 +49,12 @@ physics:
     clearance: 0.005
     footprint_margin: 0.015
     surface_normal_z: 0.75
+  object_settle:                   # settle objects at their refined poses at every reset, as the GPT6
+    on_reset: true                 # layout was validated (upright hold, then free physics); see
+    mode: upright                  # robotarena360/physics/object_settle.py
+    hold_steps: 20
+    steps: 150
+    hold_until_rest: true          # also hold while an object is still descending from its load height
   collision_crop:
     mode: always
     radius: 1.10
@@ -63,6 +71,7 @@ render:
   render_cadence: action           # render once per policy action; physics stays at 50 Hz
   visual_profile: photoreal        # configs/visual/<name>.yaml: photoreal | legacy_flat
   wrist_camera_profile: cloak-droid-mean   # or robot-default (mount baked into the robot config)
+  wrist_mount_yaw_deg: null        # null = turn with physics.gripper_mount_yaw_deg (camera bolted to the gripper)
   shadow:
     mode: native-catcher
     composite_strength: 1.2

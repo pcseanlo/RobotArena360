@@ -32,6 +32,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 from collections import deque
+from contextlib import contextmanager
 from argparse import ArgumentParser, ArgumentTypeError
 from dataclasses import dataclass, replace
 
@@ -47,8 +48,6 @@ from robotarena360.control.pi_droid_control import (  # noqa: F401  (re-exported
     FRANKA_ARM_GAIN_PROFILES,
     FrankaArmGainProfile,
     N_DROID_ARM_JOINTS,
-    format_pi_droid_action_scale,
-    parse_pi_droid_action_scale,
 )
 
 import eden as en
@@ -66,16 +65,42 @@ from eden.options.surfaces import (
 from eden.options.managers.actions import ActionManagerOptions
 from eden.options.managers.observations import ObservationManagerOptions
 from eden.extensions.policies.base import PolicyBase
-from eden.extensions.policies.open_pi_zero.policy import OpenPiZeroPolicy
 from eden.extensions.policies.pi.policy import PiPolicy
-from eden.extensions.policies.molmoact.policy import MolmoActPolicy
+from eden.extensions.policies.pi.setups import (
+    DROID_CONTROL_PERIOD_S,
+    DroidJointPositionSetup,
+    DroidSetup,
+)
 from eden.extensions.policies.molmoact2.policy import MolmoAct2Policy
 from eden.extensions.policies.gr00t.policy import Gr00tPolicy
 from eden.extensions.policies.cosmos3.policy import Cosmos3Policy
 from eden.extensions.policies.galaxeavla.policy import GalaxeaVlaPolicy
-from eden.extensions.policies.rldx_1.policy import RldxPolicy
-from eden.extensions.policies.rldx_1.setups import SETUP_REGISTRY as RLDX_SETUP_REGISTRY
 from eden.managers.terms.actions.welding_actions import ParallelJawWelding
+
+from robotarena360.options import CustomSceneOptions, CustomSplatOptions
+
+
+def _import_optional_adapter(module: str, name: str):
+    """``name`` from an Eden policy adapter that public Eden does not ship, or ``None`` without it.
+
+    The open_pi_zero, molmoact and rldx_1 adapters live only on the lab's Eden branches; every other
+    policy runs without them, and ``require_policy_adapter`` names the missing one when its model is
+    selected. A missing dependency *inside* an adapter that is present still raises.
+    """
+    import importlib
+
+    try:
+        return getattr(importlib.import_module(module), name)
+    except ModuleNotFoundError as exc:
+        if exc.name is None or not module.startswith(exc.name):
+            raise
+        return None
+
+
+OpenPiZeroPolicy = _import_optional_adapter("eden.extensions.policies.open_pi_zero.policy", "OpenPiZeroPolicy")
+MolmoActPolicy = _import_optional_adapter("eden.extensions.policies.molmoact.policy", "MolmoActPolicy")
+RldxPolicy = _import_optional_adapter("eden.extensions.policies.rldx_1.policy", "RldxPolicy")
+RLDX_SETUP_REGISTRY = _import_optional_adapter("eden.extensions.policies.rldx_1.setups", "SETUP_REGISTRY") or {}
 
 from robotarena360.physics.init_collision_guard import (
     BackgroundSupportQuery,
@@ -99,6 +124,11 @@ from robotarena360.physics.asset_init_randomization import (
     write_episode_record,
 )
 from robotarena360.physics.collision_mesh_crop import build_reachable_collision_mesh, build_surface_masked_collision_mesh
+from robotarena360.physics.object_settle import (
+    add_evaluator_arguments as add_object_settle_arguments,
+    settle_objects,
+    validate_arguments as validate_object_settle_args,
+)
 from robotarena360.render.nyx_shadow_composite import (
     install_nyx_receiver_shadow_compositor,
     prepare_nyx_receiver_shadow_segmentation_cameras,
@@ -127,18 +157,19 @@ from robotarena360.render.nyx_visual_calibration import (
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class PiDroidProfile:
-    """Evaluator-side Pi DROID control contract."""
+    """Evaluator-side Pi DROID control contract.
+
+    Eden's DROID setups fix the rest of the contract as the real robot runs it: one action row
+    per ``DROID_CONTROL_PERIOD_S`` (1/15 s), arm rows clipped to [-1, 1] and a unit joint
+    velocity worth 0.2 rad per row (3 rad/s), so no profile can rescale or re-clip them.
+    """
 
     name: str
+    # "velocity" or "velocity_integrate" for policy_setup "droid"; "joint_position"
+    # for "droid_jointpos" (an implicit PD fed the server's absolute targets).
     controller: str
-    # Scalar applies to every arm joint; a 7-vector applies per joint, which is
-    # how the simulator's velocity-tracking gain is corrected toward the real
-    # DROID controller's (see ``sim_tuned_droid``).
-    action_scale: float | tuple[float, ...]
-    velocity_clip: float
     pred_action_horizon: int
     exec_horizon: int
-    action_period_s: float = 0.064
     policy_setup: str = "droid"
     gripper_threshold: float = 0.5
     # Optional first-order lag on the commanded joint velocity, modelling the
@@ -158,8 +189,6 @@ PI_DROID_PROFILES: dict[str, PiDroidProfile] = {
     "official_droid": PiDroidProfile(
         name="official_droid",
         controller="velocity",
-        action_scale=1.0,
-        velocity_clip=1.0,
         pred_action_horizon=15,
         exec_horizon=8,
     ),
@@ -168,8 +197,6 @@ PI_DROID_PROFILES: dict[str, PiDroidProfile] = {
     "official_droid_jointpos": PiDroidProfile(
         name="official_droid_jointpos",
         controller="joint_position",
-        action_scale=1.0,
-        velocity_clip=1.0,
         pred_action_horizon=15,
         exec_horizon=8,
         policy_setup="droid_jointpos",
@@ -179,8 +206,6 @@ PI_DROID_PROFILES: dict[str, PiDroidProfile] = {
     "pi0_fast_droid_jointpos": PiDroidProfile(
         name="pi0_fast_droid_jointpos",
         controller="joint_position",
-        action_scale=1.0,
-        velocity_clip=1.0,
         pred_action_horizon=10,
         exec_horizon=8,
         policy_setup="droid_jointpos",
@@ -190,15 +215,13 @@ PI_DROID_PROFILES: dict[str, PiDroidProfile] = {
     # ~11-48 ms) than the real DROID controller (~210-320 ms) that pi05 was
     # trained against, so sim executes each action chunk far more aggressively
     # than the training data. DC gains already agree (~0.99 sim vs ~0.94 real),
-    # which is why action_scale stays 1.0 rather than being down-scaled.
+    # so the lag alone is added.
     #
     # exec_horizon matches official_droid (8) so the lag is the only variable
     # under test; the previous exec_horizon=4 is a separate experiment.
     "sim_tuned_droid": PiDroidProfile(
         name="sim_tuned_droid",
         controller="velocity",
-        action_scale=1.0,
-        velocity_clip=1.0,
         pred_action_horizon=15,
         exec_horizon=8,
         velocity_lag=DROID_MEASURED_VELOCITY_LAG,
@@ -387,15 +410,16 @@ def _rgb_to_uint8_numpy(rgb) -> np.ndarray:
 
 def compose_cosmos3_concat_view(wrist: np.ndarray, exterior_1: np.ndarray, exterior_2: np.ndarray) -> np.ndarray:
     """Replicate the RoboLab server's concat view: wrist (top) + two half-size exteriors."""
-    from openpi_client import image_tools
+    # Eden's bit-exact ports of openpi_client.image_tools (pinned by Eden's tests/utils/test_image.py).
+    from eden.utils.image import convert_to_uint8, resize_with_pad
 
     h, w = 360, 640
-    wrist = image_tools.convert_to_uint8(image_tools.resize_with_pad(wrist, h, w))
-    exterior_1 = image_tools.convert_to_uint8(image_tools.resize_with_pad(exterior_1, h, w))
-    exterior_2 = image_tools.convert_to_uint8(image_tools.resize_with_pad(exterior_2, h, w))
+    wrist = convert_to_uint8(resize_with_pad(wrist, h, w))
+    exterior_1 = convert_to_uint8(resize_with_pad(exterior_1, h, w))
+    exterior_2 = convert_to_uint8(resize_with_pad(exterior_2, h, w))
     half_h, half_w = h // 2, w // 2
-    left = image_tools.resize_with_pad(exterior_1, half_h, half_w)
-    right = image_tools.resize_with_pad(exterior_2, half_h, half_w)
+    left = resize_with_pad(exterior_1, half_h, half_w)
+    right = resize_with_pad(exterior_2, half_h, half_w)
     return np.concatenate([wrist, np.concatenate([left, right], axis=1)], axis=0)
 
 
@@ -458,10 +482,6 @@ def resolve_pi_droid_profile(args) -> PiDroidProfile:
     overrides = {}
     if args.pi_droid_controller is not None:
         overrides["controller"] = args.pi_droid_controller
-    if args.pi_droid_action_scale is not None:
-        overrides["action_scale"] = args.pi_droid_action_scale
-    if args.pi_droid_velocity_clip is not None:
-        overrides["velocity_clip"] = args.pi_droid_velocity_clip
     if args.pi_droid_velocity_lag is not None:
         overrides["velocity_lag"] = (
             DROID_MEASURED_VELOCITY_LAG if args.pi_droid_velocity_lag == "measured" else None
@@ -491,7 +511,7 @@ class PiDroidDiagnostics:
         self.policy = policy
         self.profile = profile
         self.policy_action_period_s = float(
-            profile.action_period_s
+            DROID_CONTROL_PERIOD_S
             if policy_action_period_s is None
             else policy_action_period_s
         )
@@ -510,8 +530,11 @@ class PiDroidDiagnostics:
         if adapter is None or snapshot is None:
             return
 
-        entity = self.env.entities[getattr(adapter, "entity_name", "robot")]
-        dofs_idx = adapter._dofs_idx(self.env)
+        # The arm action term the adapter feeds knows its entity and DOFs; Eden's joint adapters no
+        # longer carry them (eden#1244 resolves DOFs in bind(env) and dropped the private _dofs_idx).
+        arm_term = self.env.action_manager.terms[getattr(adapter, "arm_key", "ee_controller")]
+        entity = self.env.entities[arm_term.entity_name]
+        dofs_idx = arm_term.dofs_idx_local
         mode = str(snapshot["mode"])
         if mode == "joint_position":
             achieved = (
@@ -1792,7 +1815,7 @@ def read_gripper_snapshot(policy: PolicyBase) -> dict[str, float | str] | None:
     return {
         # RLDX-1 reuses GR00T's OxeDroidSetup, so the diagnostics shape is shared;
         # label it by policy class.
-        "policy": "rldx" if isinstance(policy, RldxPolicy) else "gr00t",
+        "policy": "rldx" if RldxPolicy is not None and isinstance(policy, RldxPolicy) else "gr00t",
         "raw_gripper_action": float(raw_gripper),
         "gripper_threshold": float((close_threshold + open_threshold) / 2.0),
         "gripper_close_threshold": close_threshold,
@@ -1897,6 +1920,15 @@ def _draw_gripper_plot_panel(
     plot_h = max(bottom - top, 1)
 
     values_arr = np.asarray(values, dtype=np.float32)
+    # NaN = the server omitted the gripper that step (Galaxea DROID); plot the last explicit value.
+    finite = np.isfinite(values_arr)
+    if not finite.all():
+        if finite.any():
+            last_idx = np.maximum.accumulate(np.where(finite, np.arange(len(values_arr)), 0))
+            values_arr = values_arr[last_idx]
+            values_arr[~np.isfinite(values_arr)] = values_arr[finite][0]  # leading omissions
+        else:
+            values_arr = np.zeros_like(values_arr)
     y_min = float(min(values_arr.min(), threshold, 0.0))
     y_max = float(max(values_arr.max(), threshold, 1.0))
     if abs(y_max - y_min) < 1e-6:
@@ -2166,6 +2198,53 @@ def euler_zyx_to_quat(rx_rad: float, ry_rad: float, rz_rad: float) -> np.ndarray
     qy = _axis_quat_np(ry_rad, 1)
     qz = _axis_quat_np(rz_rad, 2)
     return quat_mul_np(qz, quat_mul_np(qy, qx))
+
+
+def scaled_splat_ply(path: str, scale: float, cache_dir: str | None = None) -> str:
+    """A cached copy of the 3D Gaussian splat PLY at ``path`` with ``scale`` baked in.
+
+    Eden's Nyx env ignores ``PCDOptions.scale`` (eden#1246), so a scaled scene is rendered from a scaled
+    file: positions times ``scale`` and every ``scale_*`` (log-scale) plus ``log(scale)``; rotations,
+    opacities and SH are unchanged. This is the same placement Eden's gsplat renderer applies (scale about
+    the splat origin, then rotate and translate). The copy is keyed by the source's path, size and mtime and
+    by ``scale``; a scale of 1 returns ``path`` itself. It is written to ``cache_dir`` (``--cache-dir``),
+    else to ``$XDG_CACHE_HOME`` (default ``~/.cache``) ``/robotarena360/scaled_splats``, shared across runs.
+    """
+    if scale == 1.0:
+        return path
+    if not scale > 0.0:
+        raise ValueError(f"scaled_splat_ply: scale must be positive, got {scale!r} for {path}")
+    from plyfile import PlyData, PlyElement
+
+    stat = os.stat(path)
+    key = hashlib.sha1(f"{os.path.abspath(path)}|{stat.st_size}|{stat.st_mtime_ns}|{scale!r}".encode()).hexdigest()[:16]
+    if cache_dir is None:
+        cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+        cache_dir = os.path.join(cache_home, "robotarena360", "scaled_splats")
+    out = os.path.join(cache_dir, f"{os.path.splitext(os.path.basename(path))[0]}_x{scale:.6g}_{key}.ply")
+    if os.path.exists(out):
+        return out
+    ply = PlyData.read(path)
+    vertex = ply["vertex"].data
+    log_scales = [name for name in vertex.dtype.names if name.startswith("scale_")]
+    missing = [name for name in ("x", "y", "z") if name not in vertex.dtype.names]
+    if missing or not log_scales:
+        raise ValueError(
+            f"{path} is not a Gaussian splat PLY the scale can be baked into: "
+            f"vertex properties {list(vertex.dtype.names)} lack {missing or 'scale_*'}."
+        )
+    scaled = vertex.copy()
+    for name in ("x", "y", "z"):
+        scaled[name] = vertex[name] * scale
+    for name in log_scales:
+        scaled[name] = vertex[name] + math.log(scale)
+    elements = [PlyElement.describe(scaled, "vertex")] + [el for el in ply.elements if el.name != "vertex"]
+    os.makedirs(cache_dir, exist_ok=True)
+    tmp = f"{out}.tmp{os.getpid()}"
+    PlyData(elements, text=ply.text, byte_order=ply.byte_order).write(tmp)
+    os.replace(tmp, out)
+    print(f"[render] baked scene scale {scale:.6g} into {out}")
+    return out
 
 
 def apply_relative_transform_to_quat(orig_quat: np.ndarray, rz_rad: float,
@@ -2473,38 +2552,44 @@ def cached_adjusted_image_texture_for_nyx(
         return image_path
 
 
-ROBOT_MJCF_SOURCE_CANDIDATES: dict[str, list[str]] = {
-    "franka": [
-        "fr3.xml",
-        "arms/franka_research3/fr3.xml",
-        "/home/pangchil/user_data/Eden-polaris/eden/assets/arms/franka_research3/fr3.xml",
-    ],
-    "robotiq": [
-        "grippers/robotiq_2f85/2f85.xml",
-        "/home/pangchil/user_data/Eden-polaris/eden/assets/grippers/robotiq_2f85/2f85.xml",
-    ],
-    "widowx": [
-        "wx250s.xml",
-        "arms/trossen_widowx250/wx250s.xml",
-        "/home/pangchil/user_data/Eden-polaris/eden/assets/arms/trossen_widowx250/wx250s.xml",
-    ],
+# The DROID arm: the hand-less Panda, which is Eden's ``Droid`` default and what every DROID policy was
+# trained on. Before Eden #1029 ``FrankaResearch3`` loaded this same model under a mislabelled
+# ``arms/franka_research3/fr3.xml``; since then it loads a real FR3 (other joint limits, inertials and
+# friction), so the benchmark names the Panda directly.
+DROID_ARM_OPTIONS_CLASS = "FrankaEmikaPandaNoHand"
+
+# Robot options class per Nyx material-correction profile. The corrected MJCF is a copy of the very file
+# that class loads, fetched through Eden's asset store ($EDEN_ASSETS_DIR), so a corrected and an
+# uncorrected run build the same robot on every machine.
+NYX_MATERIAL_ROBOT_CLASSES: dict[str, str] = {
+    "franka": DROID_ARM_OPTIONS_CLASS,
+    "robotiq": "Robotiq2f85",
+    "widowx": "WidowX250",
 }
 
 
-def _resolve_first_existing_eden_asset(candidates: list[str]) -> str | None:
-    asset_roots = ["/home/pangchil/user_data/Eden-polaris/eden/assets"]
-    eden_file = getattr(en, "__file__", None)
-    if eden_file is not None:
-        asset_roots.insert(0, os.path.join(os.path.dirname(os.path.abspath(eden_file)), "assets"))
+# Contact attributes of the benchmark's high-fidelity Robotiq pad box: those of the 2F85 asset's original
+# ``pad_sphere`` class (MuJoCo fills the friction triple's torsional/rolling terms with 0.005 / 0.0001).
+ROBOTIQ_BENCHMARK_PAD_CONTACT: dict[str, str] = {
+    "mass": "1e-6",
+    "friction": "0.65 0.005 0.0001",
+    "condim": "3",
+    "solimp": "0.95 0.99 0.001",
+    "solref": "0.004 1",
+    "priority": "1",
+    "rgba": "0.03 0.03 0.03 1",
+}
 
-    for candidate in candidates:
-        local_candidates = [candidate]
-        if not os.path.isabs(candidate):
-            local_candidates.extend(os.path.join(root, candidate) for root in asset_roots)
-        for local_candidate in local_candidates:
-            if os.path.exists(local_candidate):
-                return os.path.abspath(local_candidate)
-    return None
+
+def _resolve_robot_mjcf(profile: str) -> str | None:
+    """Local path of the MJCF the robot class for ``profile`` loads, downloaded if missing; ``None`` on failure."""
+    robot_cls = getattr(en.robots, NYX_MATERIAL_ROBOT_CLASSES[profile])
+    try:
+        path = robot_cls.fetch_family_asset(robot_cls.model_fields["file"].default)
+    except Exception as exc:  # noqa: BLE001 - the caller falls back to the uncorrected asset
+        print(f"[nyx robot material] WARNING: could not fetch {robot_cls.__name__}'s MJCF: {exc}")
+        return None
+    return os.path.abspath(path) if path and os.path.exists(path) else None
 
 
 def _format_xml_float(value: float) -> str:
@@ -2587,6 +2672,8 @@ def cached_adjusted_robot_mjcf_for_nyx(
                 "white": (float(bright_material_scale), float(bright_material_gamma)),
                 "off_white": (float(bright_material_scale), float(bright_material_gamma)),
                 "dark_grey": (float(dark_material_scale), float(dark_material_gamma)),
+                # The same 0.25 grey in Eden's panda_nohand.xml (the mislabelled fr3.xml called it dark_grey).
+                "black": (float(dark_material_scale), float(dark_material_gamma)),
             }
         elif profile == "robotiq":
             rgba_adjustments = {
@@ -2606,8 +2693,20 @@ def cached_adjusted_robot_mjcf_for_nyx(
             # five 1.55 mm spheres.  The gaps between them permit a thin object
             # surface to visibly enter the pad before a contact is generated.
             # Replace each cluster with one box covering the same outer envelope.
-            # Explicit attributes override the inherited ``pad_sphere`` class
-            # while preserving its friction and contact parameters.
+            # Eden's asset store now ships the 2F85 with one ``pad_box`` per pad
+            # instead (1.6 x 9.5 x 14.5 mm half-extents, friction 1.2). The box is
+            # written with every contact attribute explicit, at the values the
+            # sphere pads carried, so the benchmark's pads are the same whichever
+            # pad class the asset defines; the class only supplies the parent
+            # ``collision`` defaults (collision group).
+            pad_classes = {
+                default.get("class") for default in root.iter("default")
+            } & {"pad_sphere", "pad_box"}
+            pad_class_attr = (
+                {"class": "pad_sphere" if "pad_sphere" in pad_classes else "pad_box"}
+                if pad_classes
+                else {}
+            )
             for body in root.iter("body"):
                 if body.get("name") not in {"left_pad", "right_pad"}:
                     continue
@@ -2618,11 +2717,12 @@ def cached_adjusted_robot_mjcf_for_nyx(
                     body,
                     "geom",
                     {
-                        "class": "pad_sphere",
+                        **pad_class_attr,
                         "name": f"{body.get('name')}_box",
                         "type": "box",
                         "pos": "0.044258 0 0.1305",
                         "size": "0.00155 0.01055 0.01555",
+                        **ROBOTIQ_BENCHMARK_PAD_CONTACT,
                     },
                 )
                 continuous_pad_count += 1
@@ -3379,7 +3479,8 @@ def prepare_asset_init_randomization(
 # ---------------------------------------------------------------------------
 # Policy registry
 # ---------------------------------------------------------------------------
-POLICY_REGISTRY: dict[str, type[PolicyBase]] = {
+# ``None`` marks a model whose adapter the installed Eden does not ship (see _import_optional_adapter).
+POLICY_REGISTRY: dict[str, type[PolicyBase] | None] = {
     "open_pi_zero": OpenPiZeroPolicy,
     "pi":           PiPolicy,
     "molmoact":     MolmoActPolicy,
@@ -3389,6 +3490,24 @@ POLICY_REGISTRY: dict[str, type[PolicyBase]] = {
     "galaxea":      GalaxeaVlaPolicy,
     "rldx":         RldxPolicy,
 }
+
+OPTIONAL_POLICY_ADAPTER_MODULES: dict[str, str] = {
+    "open_pi_zero": "eden.extensions.policies.open_pi_zero",
+    "molmoact": "eden.extensions.policies.molmoact",
+    "rldx": "eden.extensions.policies.rldx_1",
+}
+
+
+def require_policy_adapter(model: str) -> type[PolicyBase]:
+    """The adapter class for ``model``, refusing a model whose Eden adapter is not installed."""
+    policy_cls = POLICY_REGISTRY[model]
+    if policy_cls is None:
+        raise SystemExit(
+            f"--model {model} needs the Eden adapter {OPTIONAL_POLICY_ADAPTER_MODULES[model]}, which the "
+            f"installed Eden ({os.path.dirname(en.__file__)}) does not ship. Public Eden has no open_pi_zero, "
+            "molmoact or rldx_1 adapter; install Eden from a branch that carries it to run this model."
+        )
+    return policy_cls
 
 POLICY_DEFAULT_PORTS: dict[str, int] = {
     "open_pi_zero": 9010,
@@ -3553,16 +3672,41 @@ def resolve_gripper_collision_patterns(profile: str) -> list[str]:
         raise ValueError(f"Unknown gripper collision profile: {profile}") from exc
 
 
-def resolve_wrist_camera_mount(robot_cfg: dict, profile: str) -> dict[str, object]:
-    """Resolve a named wrist-camera mount in Eden link/camera conventions."""
+def _yaw_mount_about_attach_z(mount: dict[str, object], yaw_deg: float) -> dict[str, object]:
+    """Rotate a camera mount (offset and orientation) about its attach link's z axis."""
+    if float(yaw_deg) == 0.0:
+        return mount
+    yaw = math.radians(float(yaw_deg))
+    c, s = math.cos(yaw), math.sin(yaw)
+    ox, oy, oz = (float(v) for v in mount["attach_offset"])
+    q_yaw = np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)], dtype=np.float64)
+    q_new = quat_mul_np(q_yaw, np.asarray(mount["attach_quat"], dtype=np.float64))
+    return {
+        **mount,
+        "attach_offset": (c * ox - s * oy, s * ox + c * oy, oz),
+        "attach_quat": tuple(float(v) for v in q_new),
+        "mount_yaw_deg": float(yaw_deg),
+    }
+
+
+def resolve_wrist_camera_mount(
+    robot_cfg: dict, profile: str, *, mount_yaw_deg: float = 0.0
+) -> dict[str, object]:
+    """Resolve a named wrist-camera mount in Eden link/camera conventions.
+
+    ``mount_yaw_deg`` rotates the mount about the attach link's z axis, to follow a
+    ``gripper_mount_yaw_deg`` override: on the real rig the camera is bolted to the gripper,
+    so both turn together.
+    """
     if profile == "robot-default":
-        return {
+        mount = {
             "profile": profile,
             "attach_entity_name": robot_cfg["wrist_attach_entity"],
             "attach_link_name": robot_cfg["wrist_attach_link"],
             "attach_offset": robot_cfg["wrist_offset"],
             "attach_quat": robot_cfg["wrist_quat"],
         }
+        return _yaw_mount_about_attach_z(mount, mount_yaw_deg)
     if profile == "cloak-droid-mean":
         if robot_cfg["name"] != "franka":
             raise ValueError(
@@ -3572,13 +3716,14 @@ def resolve_wrist_camera_mount(robot_cfg: dict, profile: str) -> dict[str, objec
         # from its FR3-flange + OpenCV convention into Eden's `attachment` link
         # + OpenGL camera convention. This conversion is shared with Eden's
         # LiftBoxRGB DROID camera configuration.
-        return {
+        mount = {
             "profile": profile,
             "attach_entity_name": "robot",
             "attach_link_name": "attachment",
             "attach_offset": (0.080, -0.026, 0.005), # (0.070, -0.026, 0.013)
             "attach_quat": (0.103966, 0.692961, 0.703320, 0.119734),
         }
+        return _yaw_mount_about_attach_z(mount, mount_yaw_deg)
     raise ValueError(f"Unknown wrist camera profile: {profile}")
 
 
@@ -3763,8 +3908,15 @@ def build_robot(
     franka_file_override: str | None = None,
     robotiq_file_override: str | None = None,
     widowx_file_override: str | None = None,
+    gripper_mount_yaw_deg: float = 0.0,
 ) -> dict:
-    """Return a per-robot config bundle used to wire scene + cameras + policies."""
+    """Return a per-robot config bundle used to wire scene + cameras + policies.
+
+    ``gripper_mount_yaw_deg`` rotates the Robotiq about the arm's ``attachment`` z axis
+    (0 = Eden's stock Franka-hand-style weld). The real DROID rig mounts the gripper one
+    45-degree bolt position away from it (measured on droid2 from the wrist-camera block and
+    fingertip pads); the benchmark uses 45, as the GPT6 layout run did.
+    """
     if robot_name == "widowx":
         widowx_kwargs = {"file": widowx_file_override} if widowx_file_override is not None else {}
         robot = en.robots.WidowX250(
@@ -3827,7 +3979,8 @@ def build_robot(
             gripper_collision_profile
         )
         franka_kwargs = {"file": franka_file_override} if franka_file_override is not None else {}
-        arm = en.robots.FrankaResearch3(
+        droid_arm_cls = getattr(en.robots, DROID_ARM_OPTIONS_CLASS)
+        arm = droid_arm_cls(
             default_dofs_pos=franka_default_dofs_pos,
             # default_dofs_kp={
             #     "joint1": 679.7,
@@ -3869,7 +4022,7 @@ def build_robot(
             #},
             material=RigidMaterialOptions(gravity_compensation=1.0),
             **franka_kwargs,
-        ) if policy_name in ["pi"] else en.robots.FrankaResearch3(
+        ) if policy_name in ["pi"] else droid_arm_cls(
             default_dofs_pos=franka_default_dofs_pos,
             default_dofs_kp=arm_kp,
             default_dofs_kd=arm_kd,
@@ -3886,10 +4039,20 @@ def build_robot(
             default_geoms_sol_params={".*pad": DROID_OBJECT_SOL_PARAMS},
             **robotiq_kwargs,
         )
-        robot = en.robots.Droid(arm=arm, gripper=gripper)
+        droid_kwargs = {}
+        if float(gripper_mount_yaw_deg) != 0.0:
+            half = 0.5 * math.radians(float(gripper_mount_yaw_deg))
+            # The Robotiq's own root pose is the identity with no axis alignment, so this is the
+            # gripper base orientation in the attachment frame; attach_offset stays None (its origin).
+            droid_kwargs["attach_quat"] = (math.cos(half), 0.0, 0.0, math.sin(half))
+            print(
+                f"[robot] gripper mount yaw: {float(gripper_mount_yaw_deg):+.1f} deg about the attachment z axis"
+            )
+        robot = en.robots.Droid(arm=arm, gripper=gripper, **droid_kwargs)
         return {
             "name": "franka",
             "robot": robot,
+            "gripper_mount_yaw_deg": float(gripper_mount_yaw_deg),
             # Droid remains first-class in the scene and expands at build time
             # into the same robot/gripper entity names and attachment weld.
             "gripper": None,
@@ -3927,6 +4090,63 @@ def build_robot(
     raise ValueError(f"Unknown robot: {robot_name}")
 
 
+def build_hold_action(
+    action: dict[str, torch.Tensor],
+    *,
+    env,
+    robot_cfg: dict,
+    arm_controller_kind: str = "joint_position",
+) -> dict[str, torch.Tensor]:
+    """Build the command that holds the robot where it is, shaped like ``action``.
+
+    Position controllers hold the measured joint positions while a velocity
+    controller holds zero velocity. This avoids feeding position values into a
+    velocity controller during a startup delay. ``task_space_delta`` (RLDX-1's
+    delta-EEF setup) is zero-initialized for the same reason, and additionally
+    has a different width than the arm DOFs — a 6-D task-space command, not one
+    entry per joint. The gripper holds its current normalized closedness.
+    """
+    zero_initialized_arm = arm_controller_kind in ("velocity", "task_space_delta")
+    # An absolute pose target is already valid to hold as-is (it is seeded from
+    # the measured pose), so it needs neither zeroing nor a joint-vector fill.
+    passthrough_arm = arm_controller_kind == "task_space_pose"
+    hold = clone_action_dict(action)
+    arm_entity = env.entities["robot"]
+    _, arm_indices = arm_entity.find_named_dofs_idx_local(
+        robot_cfg["arm_dofs"], preserve_order=True
+    )
+    for key in ("ee_controller", "arm_controller"):
+        if key in hold and not passthrough_arm:
+            if zero_initialized_arm:
+                hold[key] = torch.zeros_like(hold[key])
+            else:
+                arm_position = arm_entity.get_dofs_pos(
+                    dofs_idx_local=arm_indices
+                )
+                hold[key] = arm_position.to(
+                    device=hold[key].device, dtype=hold[key].dtype
+                ).reshape_as(hold[key])
+    if "gripper_controller" in hold and "gripper" in env.entities:
+        gripper_entity = env.entities["gripper"]
+        _, gripper_indices = gripper_entity.find_named_dofs_idx_local(
+            ["left_driver_joint", "right_driver_joint"], preserve_order=True
+        )
+        gripper_position = gripper_entity.get_dofs_pos(
+            dofs_idx_local=gripper_indices
+        )
+        close_position = max(float(robot_cfg["gripper_close_pos"]), 1e-6)
+        # The two Robotiq driver joints are mimic-coupled, and every policy
+        # drives a single normalized closedness command, so read one joint
+        # instead of reshaping both into a 1-wide controller.
+        normalized_closedness = (
+            float(gripper_position.reshape(-1)[0].item()) / close_position
+        )
+        hold["gripper_controller"] = torch.full_like(
+            hold["gripper_controller"], normalized_closedness
+        )
+    return hold
+
+
 def delayed_droid_action(
     action: dict[str, torch.Tensor],
     *,
@@ -3948,10 +4168,6 @@ def delayed_droid_action(
     same reason, and additionally has a different width than the arm DOFs — a
     6-D task-space command, not one entry per joint.
     """
-    zero_initialized_arm = arm_controller_kind in ("velocity", "task_space_delta")
-    # An absolute pose target is already valid to hold as-is (it is seeded from
-    # the measured pose), so it needs neither zeroing nor a joint-vector fill.
-    passthrough_arm = arm_controller_kind == "task_space_pose"
     if delay_steps <= 0:
         if applied_metadata_out is not None:
             applied_metadata_out.clear()
@@ -3960,40 +4176,9 @@ def delayed_droid_action(
         return action
 
     if not queue:
-        hold = clone_action_dict(action)
-        arm_entity = env.entities["robot"]
-        _, arm_indices = arm_entity.find_named_dofs_idx_local(
-            robot_cfg["arm_dofs"], preserve_order=True
+        hold = build_hold_action(
+            action, env=env, robot_cfg=robot_cfg, arm_controller_kind=arm_controller_kind
         )
-        for key in ("ee_controller", "arm_controller"):
-            if key in hold and not passthrough_arm:
-                if zero_initialized_arm:
-                    hold[key] = torch.zeros_like(hold[key])
-                else:
-                    arm_position = arm_entity.get_dofs_pos(
-                        dofs_idx_local=arm_indices
-                    )
-                    hold[key] = arm_position.to(
-                        device=hold[key].device, dtype=hold[key].dtype
-                    ).reshape_as(hold[key])
-        if "gripper_controller" in hold and "gripper" in env.entities:
-            gripper_entity = env.entities["gripper"]
-            _, gripper_indices = gripper_entity.find_named_dofs_idx_local(
-                ["left_driver_joint", "right_driver_joint"], preserve_order=True
-            )
-            gripper_position = gripper_entity.get_dofs_pos(
-                dofs_idx_local=gripper_indices
-            )
-            close_position = max(float(robot_cfg["gripper_close_pos"]), 1e-6)
-            # The two Robotiq driver joints are mimic-coupled, and every policy
-            # drives a single normalized closedness command, so read one joint
-            # instead of reshaping both into a 1-wide controller.
-            normalized_closedness = (
-                float(gripper_position.reshape(-1)[0].item()) / close_position
-            )
-            hold["gripper_controller"] = torch.full_like(
-                hold["gripper_controller"], normalized_closedness
-            )
         for _ in range(delay_steps):
             queue.append(clone_action_dict(hold))
             if metadata_queue is not None:
@@ -4068,6 +4253,12 @@ def build_action_obs_options(
     rldx_rot_scale: float = 0.15,
     rldx_arm_route: str = "accumulated_pose",
     cosmos3_secondary_camera: str | None = None,
+    galaxea_gripper_mode: str = "continuous-snap",
+    galaxea_gripper_snap_threshold: float = 0.8,
+    molmoact2_continuous_gripper: bool = False,
+    rldx_gripper_open_threshold: float = 0.5,
+    rldx_gripper_close_threshold: float = 0.5,
+    rldx_gripper_hold_steps: int = 0,
 ):
     robot_name = robot_cfg["name"]
     ee_link = robot_cfg["ee_link"]
@@ -4119,6 +4310,12 @@ def build_action_obs_options(
         else:  # franka via pi DroidSetup
             if pi_droid_profile is None:
                 pi_droid_profile = PI_DROID_PROFILES["official_droid"]
+            # droid_jointpos always drives an implicit PD; only droid picks its arm term.
+            arm_kind = (
+                {"arm_controller_kind": pi_droid_profile.controller}
+                if pi_droid_profile.policy_setup == "droid"
+                else {}
+            )
             actions = PiPolicy.action_options(
                 policy_setup=pi_droid_profile.policy_setup,
                 arm_entity_name="robot",
@@ -4126,7 +4323,9 @@ def build_action_obs_options(
                 gripper_entity_name=gripper_entity,
                 gripper_dof_name=gripper_dof,
                 gripper_close_pos=robot_cfg["gripper_close_pos"],
-                arm_controller_kind=pi_droid_profile.controller,
+                # The env's gripper term makes the decision; it must match build_policy's.
+                gripper_threshold=pi_droid_profile.gripper_threshold,
+                **arm_kind,
             )
             obs = PiPolicy.observation_options(
                 policy_setup=pi_droid_profile.policy_setup,
@@ -4178,6 +4377,8 @@ def build_action_obs_options(
             gripper_entity_name=gripper_entity,
             gripper_dof_name=gripper_dof,
             gripper_close_pos=robot_cfg["gripper_close_pos"],
+            # Must match build_policy: the env's gripper term makes the decision.
+            binarize_gripper=not molmoact2_continuous_gripper,
         )
         obs = MolmoAct2Policy.observation_options(
             external_camera="camera",
@@ -4232,6 +4433,10 @@ def build_action_obs_options(
             gripper_entity_name=gripper_entity,
             gripper_dof_name=gripper_dof,
             gripper_close_pos=robot_cfg["gripper_close_pos"],
+            # The env gripper term must decode exactly as the policy is configured
+            # (check_env_gripper_term raises at policy construction otherwise).
+            gripper_decode_mode=galaxea_gripper_mode,
+            gripper_snap_threshold=galaxea_gripper_snap_threshold,
         )
         obs = GalaxeaVlaPolicy.observation_options(
             policy_setup="droid_franka",
@@ -4261,6 +4466,12 @@ def build_action_obs_options(
                 open_gripper_pos=0.037,
             )
         else:
+            if not use_wrist:
+                raise ValueError(
+                    "the GR00T OXE-DROID checkpoint needs both exterior and wrist cameras "
+                    "(NVIDIA's DROID client always sends wrist_image_left); "
+                    "do not pass --no_wrist with --model gr00t."
+                )
             actions = Gr00tPolicy.action_options(
                 policy_setup="oxe_droid_relative_eef_relative_joint",
                 entity_name="robot",
@@ -4279,14 +4490,15 @@ def build_action_obs_options(
                 gripper_dof_name=gripper_dof,
                 gripper_entity_name=gripper_entity,
                 gripper_close_pos=robot_cfg["gripper_close_pos"],
-                eef_tool_frame_offset_euler=(0.0, 0.0, math.pi / 2)
+                # DROID's cartesian_position is the Panda flange (panda_link8); Eden's FR3
+                # ``attachment`` is that frame rotated +135 deg about z (fr3.xml), so undo it.
+                eef_tool_frame_offset_euler=(0.0, 0.0, -0.75 * math.pi),
             )
     elif model == "rldx":
         # ``droid_eef_delta`` is RLDX-1's own DROID embodiment (task-space
-        # delta actions); ``oxe_droid_relative_eef_relative_joint`` is GR00T's
-        # unrelated schema (absolute joint targets). RLDX reads Eden's raw
-        # attachment pose and converts it to the real DROID panda_hand Euler
-        # frame; it deliberately does not reuse GR00T's rot6d correction.
+        # delta actions). RLDX reads Eden's raw attachment pose and converts it
+        # to DROID's cartesian_position Euler frame (the Panda flange); it
+        # deliberately does not reuse GR00T's rot6d correction.
         if robot_name != "franka":
             raise ValueError(
                 "rldx is only wired for --robot franka (DROID Franka setup)."
@@ -4303,6 +4515,10 @@ def build_action_obs_options(
             arm_action_scale=rldx_action_scale,
             arm_rot_scale=rldx_rot_scale,
             arm_action_route=rldx_arm_route,
+            # Must match build_policy: the env's gripper term makes the decision.
+            gripper_open_threshold=rldx_gripper_open_threshold,
+            gripper_close_threshold=rldx_gripper_close_threshold,
+            gripper_hold_steps=rldx_gripper_hold_steps,
         )
         obs = RldxPolicy.observation_options(
             policy_setup=rldx_setup,
@@ -4334,6 +4550,101 @@ def build_action_obs_options(
     return ActionManagerOptions(**actions), ObservationManagerOptions(**obs)
 
 
+class _PolicyClockPeriodCheck:
+    """Mixin for Eden's pi DROID setups: check the evaluator's policy clock in place of ``env.dt``."""
+
+    def _check_control_period(self, policy) -> None:
+        clock_period_s = policy._policy_clock_period_s
+        if clock_period_s is None:
+            super()._check_control_period(policy)
+            return
+        period_s = 1.0 / self.control_hz
+        if not math.isclose(clock_period_s, period_s, rel_tol=1e-6):
+            raise ValueError(
+                f"PiPolicy.policy_setup={policy.policy_setup!r} executes one action row per {period_s:.6f} s, "
+                f"but the evaluator's policy clock steps it every {clock_period_s:.6f} s."
+            )
+
+
+class _PolicyClockDroidSetup(_PolicyClockPeriodCheck, DroidSetup):
+    pass
+
+
+class _PolicyClockDroidJointPositionSetup(_PolicyClockPeriodCheck, DroidJointPositionSetup):
+    pass
+
+
+class PolicyClockPiPolicy(PiPolicy):
+    """``PiPolicy`` stepped by the evaluator's ``PolicyActionClock`` instead of once per env step.
+
+    Eden's DROID setups execute one action row per 1/15 s DROID control step and refuse an env
+    whose ``env.dt`` is another period, since a plain client is stepped once per env step. The
+    evaluator keeps the Franka plant at 50 Hz and steps the policy once per
+    ``policy_clock_period_s`` on its separate policy clock, holding the command over the control
+    ticks in between, so the setups check that period instead. With ``policy_clock_period_s=None``
+    (no separate clock) Eden's ``env.dt`` check applies unchanged.
+    """
+
+    SETUP_REGISTRY = {
+        **PiPolicy.SETUP_REGISTRY,
+        "droid": _PolicyClockDroidSetup,
+        "droid_jointpos": _PolicyClockDroidJointPositionSetup,
+    }
+
+    def __init__(self, env, options, *, policy_clock_period_s: float | None) -> None:
+        # Set before PiPolicy.__init__, which builds (and so checks) the setup.
+        self._policy_clock_period_s = policy_clock_period_s
+        super().__init__(env=env, options=options)
+
+
+# Eden client modules whose construction-time ``check_control_rate(env, control_hz=...)`` refuses an env whose
+# ``env.dt`` is not the checkpoint's control period. PiPolicy's setups are handled by PolicyClockPiPolicy.
+_CONTROL_RATE_CHECK_MODULES = (
+    "eden.extensions.policies.molmoact2.policy",
+    "eden.extensions.policies.cosmos3.policy",
+    "eden.extensions.policies.galaxeavla.policy",
+    "eden.extensions.policies.gr00t.setups",
+)
+
+
+@contextmanager
+def policy_clock_control_rate(policy_clock_period_s: float | None):
+    """While a client is constructed, check its control rate against the evaluator's policy clock.
+
+    The same arrangement as ``PolicyClockPiPolicy``, for the clients whose rate check sits inside their
+    ``_post_configure`` among other checks: the evaluator keeps the Franka plant at 50 Hz and steps the policy
+    once per ``policy_clock_period_s``, holding its command in between, so ``env.dt`` is not the period a row
+    executes for. The check still refuses a clock that is not the checkpoint's ``1 / control_hz``. With
+    ``policy_clock_period_s=None`` (no separate clock) Eden's ``env.dt`` check applies unchanged.
+    """
+    if policy_clock_period_s is None:
+        yield
+        return
+
+    def check_policy_clock(env, *, control_hz: float, subject: str, **_unused) -> None:
+        period_s = 1.0 / float(control_hz)
+        if not math.isclose(float(policy_clock_period_s), period_s, rel_tol=1e-6):
+            raise ValueError(
+                f"{subject} executes one action row per {period_s:.6f} s ({float(control_hz):g} Hz), but the "
+                f"evaluator's policy clock steps it every {float(policy_clock_period_s):.6f} s. Fix the "
+                "model's period in policy_action_period_s, not the client."
+            )
+
+    import importlib
+
+    patched = []
+    try:
+        for module_name in _CONTROL_RATE_CHECK_MODULES:
+            module = importlib.import_module(module_name)
+            if hasattr(module, "check_control_rate"):
+                patched.append((module, module.check_control_rate))
+                module.check_control_rate = check_policy_clock
+        yield
+    finally:
+        for module, original in patched:
+            module.check_control_rate = original
+
+
 def build_policy(
     model: str,
     env: SplatRLEnvBase,
@@ -4346,13 +4657,10 @@ def build_policy(
     pi_debug: bool = False,
     pi_droid_profile: PiDroidProfile | None = None,
     pi_droid_temporal_ensemble_steps: int = 0,
+    policy_clock_period_s: float | None = None,
     molmoact2_continuous_gripper: bool = False,
-    galaxea_gripper_mode: str = "binary",
+    galaxea_gripper_mode: str = "continuous-snap",
     galaxea_gripper_snap_threshold: float = 0.8,
-    gr00t_gripper_open_threshold: float = 0.4,
-    gr00t_gripper_close_threshold: float = 0.6,
-    gr00t_gripper_hold_steps: int = 0,
-    gr00t_gripper_mode: str = "stabilized-chunk",
     gr00t_debug: bool = False,
     galaxea_debug: bool = False,
     rldx_gripper_open_threshold: float = 0.5,
@@ -4376,46 +4684,51 @@ def build_policy(
                 port=port,
                 task_description=task_description,
                 request_timeout=timeout,
-                binarize_gripper=not molmoact2_continuous_gripper,
             ),
         )
     if model == "pi":
         if pi_droid_profile is None:
             pi_droid_profile = PI_DROID_PROFILES["official_droid"]
         pi_setup = pi_droid_profile.policy_setup if robot_cfg["name"] == "franka" else "widowx_bridge"
-        return PiPolicy(
-            env=env,
-            options=PiPolicy.configure(
-                host=host,
-                port=port,
-                policy_setup=pi_setup,
-                primary_camera_name="camera",
-                wrist_camera_name="wrist_camera",
-                use_wrist_image=use_wrist,
-                gripper_n_dofs=2,
-                droid_arm_controller_kind=pi_droid_profile.controller,
-                droid_action_scale=pi_droid_profile.action_scale,
-                droid_velocity_clip=pi_droid_profile.velocity_clip,
-                droid_action_period_s=pi_droid_profile.action_period_s,
-                # Velocity setups only. DroidJointPositionSetup ignores these
-                # (it never builds a JointVelocityAdapter), so jointpos profiles
-                # are unaffected regardless of what the profile carries.
-                droid_velocity_lag=pi_droid_profile.velocity_lag,
-                droid_velocity_compensation=pi_droid_profile.velocity_compensation,
-                droid_velocity_lag_dt=pi_droid_profile.action_period_s,
-                droid_gripper_threshold=pi_droid_profile.gripper_threshold,
-                droid_debug_gripper=pi_debug,
-                pred_action_horizon=pi_droid_profile.pred_action_horizon,
-                exec_horizon=pi_droid_profile.exec_horizon,
-                chunk_temporal_ensemble_steps=pi_droid_temporal_ensemble_steps,
+        # Eden's DROID setups read their velocity fields under "droid" only and refuse
+        # them set off their defaults under any other setup (droid_jointpos included).
+        droid_velocity_fields = (
+            {
+                "droid_arm_controller_kind": pi_droid_profile.controller,
+                "droid_velocity_lag": pi_droid_profile.velocity_lag,
+                "droid_velocity_compensation": pi_droid_profile.velocity_compensation,
+            }
+            if pi_setup == "droid"
+            else {}
+        )
+        droid_fields = (
+            {
+                "droid_gripper_threshold": pi_droid_profile.gripper_threshold,
+                "droid_debug_gripper": pi_debug,
+                "pred_action_horizon": pi_droid_profile.pred_action_horizon,
+                "exec_horizon": pi_droid_profile.exec_horizon,
+                "chunk_temporal_ensemble_steps": pi_droid_temporal_ensemble_steps,
                 # Blend only the seven arm joints. Preserve the new chunk's
                 # gripper decision so smoothing cannot delay grasp transitions.
-                chunk_temporal_ensemble_dims=(
-                    7 if pi_setup in ("droid", "droid_jointpos") else None
-                ),
-                task_description=task_description,
-            ),
+                "chunk_temporal_ensemble_dims": 7,
+                **droid_velocity_fields,
+            }
+            if pi_setup in ("droid", "droid_jointpos")
+            else {}
         )
+        options = PiPolicy.configure(
+            host=host,
+            port=port,
+            policy_setup=pi_setup,
+            use_wrist_image=use_wrist,
+            task_description=task_description,
+            **droid_fields,
+        )
+        if pi_setup in ("droid", "droid_jointpos"):
+            return PolicyClockPiPolicy(
+                env=env, options=options, policy_clock_period_s=policy_clock_period_s
+            )
+        return PiPolicy(env=env, options=options)
     if model == "molmoact":
         return MolmoActPolicy(
             env=env,
@@ -4427,85 +4740,79 @@ def build_policy(
             ),
         )
     if model == "molmoact2":
-        return MolmoAct2Policy(
-            env=env,
-            options=MolmoAct2Policy.configure(
-                host=host,
-                port=port,
-                task_description=task_description,
-                request_timeout=timeout,
-            ),
-        )
+        with policy_clock_control_rate(policy_clock_period_s):
+            return MolmoAct2Policy(
+                env=env,
+                options=MolmoAct2Policy.configure(
+                    host=host,
+                    port=port,
+                    task_description=task_description,
+                    request_timeout=timeout,
+                    binarize_gripper=not molmoact2_continuous_gripper,
+                ),
+            )
     if model == "cosmos3":
-        return Cosmos3Policy(
-            env=env,
-            options=Cosmos3Policy.configure(
-                host=host,
-                port=port,
-                task_description=task_description,
-                primary_camera_name="camera",
-                wrist_camera_name="wrist_camera",
-                secondary_camera_name=cosmos3_secondary_camera,
-                image_size=(360, 640),
-                gripper_n_dofs=2,
-            ),
-        )
+        with policy_clock_control_rate(policy_clock_period_s):
+            return Cosmos3Policy(
+                env=env,
+                options=Cosmos3Policy.configure(
+                    host=host,
+                    port=port,
+                    task_description=task_description,
+                    # Cameras, arm and gripper are read from the env terms build_action_obs_options built
+                    # (Eden's adapters no longer take them as options).
+                    secondary_camera_name=cosmos3_secondary_camera,
+                    # --cosmos3-exterior2 duplicate: repeat the calibrated exterior in the second slot.
+                    duplicate_exterior_view=cosmos3_secondary_camera is None,
+                    image_size=(360, 640),
+                ),
+            )
     if model == "galaxea":
-        return GalaxeaVlaPolicy(
-            env=env,
-            options=GalaxeaVlaPolicy.configure(
-                host=host,
-                port=port,
-                policy_setup="droid_franka",
-                task_description=task_description,
-                ws_timeout_s=timeout,
-                # Galaxea actions remain at 15 Hz while the Franka plant runs
-                # at 50 Hz; rollout schedules the two clocks independently.
-                control_frequency=15.0,
-                primary_camera_name="camera",
-                wrist_camera_name="wrist_camera",
-                entity_name="robot",
-                arm_dofs_name=list(robot_cfg["arm_dofs"]),
-                gripper_entity_name=robot_cfg["gripper_entity"],
-                gripper_dof_name=robot_cfg["gripper_dof"],
-                gripper_close_pos=robot_cfg["gripper_close_pos"],
-                gripper_n_dofs=2,
-                gripper_decode_mode=galaxea_gripper_mode,
-                gripper_snap_threshold=galaxea_gripper_snap_threshold,
-                debug_gripper=galaxea_debug,
-            ),
-        )
+        with policy_clock_control_rate(policy_clock_period_s):
+            return GalaxeaVlaPolicy(
+                env=env,
+                options=GalaxeaVlaPolicy.configure(
+                    host=host,
+                    port=port,
+                    policy_setup="droid_franka",
+                    task_description=task_description,
+                    ws_timeout_s=timeout,
+                    # Galaxea actions remain at 15 Hz while the Franka plant runs
+                    # at 50 Hz; rollout schedules the two clocks independently.
+                    control_frequency=15.0,
+                    # Cameras, arm and gripper come from the env terms (GalaxeaVlaPolicy.action_options /
+                    # observation_options in build_action_obs_options).
+                    gripper_decode_mode=galaxea_gripper_mode,
+                    gripper_snap_threshold=galaxea_gripper_snap_threshold,
+                    debug_gripper=galaxea_debug,
+                ),
+            )
     if model == "gr00t":
         gr00t_setup = (
             "oxe_droid_relative_eef_relative_joint"
             if robot_cfg["name"] == "franka"
             else "simpler_env_widowx"
         )
-        return Gr00tPolicy(
-            env=env,
-            options=Gr00tPolicy.configure(
-                host=host,
-                port=port,
-                policy_setup=gr00t_setup,
-                entity_name="robot",
-                primary_camera_name="camera",
-                wrist_camera_name="wrist_camera",
-                use_wrist_image=use_wrist,
-                timeout_ms=int(timeout * 1000),
-                task_description=task_description,
-                gripper_n_dofs=2,
-                # This server is a fine-tune with delta_indices=[0] (T=1).
-                # Stock OXE-DROID pretrain uses T=2 ([-15, 0]) — drop this
-                # override if pointing at the pretrain checkpoint.
-                video_horizon=1,
-                exec_horizon=8,
-                gripper_open_threshold=gr00t_gripper_open_threshold,
-                gripper_close_threshold=gr00t_gripper_close_threshold,
-                gripper_hold_steps=gr00t_gripper_hold_steps,
-                gripper_binarization_mode=gr00t_gripper_mode,
-                debug_gripper=gr00t_debug,
-            ),
-        )
+        with policy_clock_control_rate(policy_clock_period_s):
+            return Gr00tPolicy(
+                env=env,
+                options=Gr00tPolicy.configure(
+                    host=host,
+                    port=port,
+                    policy_setup=gr00t_setup,
+                    # Cameras (the OXE-DROID setup always sends the wrist view), arm and gripper come from
+                    # the env terms built by Gr00tPolicy.action_options / observation_options.
+                    timeout_ms=int(timeout * 1000),
+                    task_description=task_description,
+                    # This server is a fine-tune with delta_indices=[0] (T=1).
+                    # Stock OXE-DROID pretrain uses T=2 ([-15, 0]) — drop this
+                    # override if pointing at the pretrain checkpoint.
+                    video_horizon=1,
+                    # exec_horizon: the setup default 15 = NVIDIA's open_loop_horizon. Gripper: a
+                    # strict > 0.5 per executed row in the env term, as main_gr00t.py does.
+                    debug_gripper=gr00t_debug,
+                ),
+            )
     if model == "rldx":
         return RldxPolicy(
             env=env,
@@ -4566,7 +4873,9 @@ def check_rldx_server_schema(policy: PolicyBase) -> None:
     server. Ask the server what it wants and compare before the rollout starts.
     """
     setup = getattr(policy, "_setup", None)
-    client = getattr(policy, "_client", None)
+    # eden#1244 moved the ZMQ client to the policy's transport; Eden's own _post_connect check
+    # compares keys and horizons, this one also the exact delta indices.
+    client = getattr(policy, "_transport", None)
     if setup is None or client is None:
         return
     try:
@@ -4612,7 +4921,7 @@ def check_rldx_server_schema(policy: PolicyBase) -> None:
             "require_physics=True and supplies both sensor histories."
         )
 
-    expected_video = list(getattr(setup, "_image_history", {}).keys())
+    expected_video = list(getattr(setup, "_history", {}).keys())
     if expected_video and server_video and sorted(expected_video) != sorted(server_video):
         raise RuntimeError(
             f"RLDX-1 setup {policy.policy_setup!r} sends video keys {expected_video}, but the "
@@ -4654,7 +4963,7 @@ def check_rldx_server_schema(policy: PolicyBase) -> None:
             f"RLDX-1 DROID setup supplies only current state [0], but the server expects "
             f"{server_state_indices}."
         )
-    expected_action_indices = list(range(int(policy._pred_action_horizon)))
+    expected_action_indices = list(range(int(policy.pred_action_horizon)))
     if server_action_indices != expected_action_indices:
         raise RuntimeError(
             f"RLDX-1 policy expects action indices {expected_action_indices}, but the server "
@@ -4662,16 +4971,115 @@ def check_rldx_server_schema(policy: PolicyBase) -> None:
         )
 
 
-def welding_action_from_gripper_action(action: dict, threshold: float = 0.5) -> object:
-    """Return a binary close/open signal for ``ParallelJawWelding``.
+class WeldFromGripperDecision:
+    """Engage ``ParallelJawWelding`` exactly when the env's gripper term decides "closed".
 
-    Policy adapters normally emit binary gripper actions, but MolmoAct2 can
-    intentionally pass continuous closedness through to the position
-    controller. Threshold here so a small positive partial-close target does
-    not engage or retain a weld.
+    Clients forward the server's raw gripper scalar, and the env's gripper term decides open/close
+    from it: its input convention (closedness / openness / sign / open_sign), its threshold or
+    hysteresis + hold steps, and NaN = hold. The weld command is built before ``env.step``, so this
+    mirrors that rule. Thresholding the raw value would weld while an openness policy opens.
+    ``RobotArenaGripperController`` (open-pi-zero) closes on a positive command. In continuous mode
+    the term passes closedness through, and ``threshold`` (``--weld-gripper-threshold``) keeps a
+    partial-close target from engaging a weld, as before. A NaN (omitted) command is seeded from the
+    physical gripper exactly as the term does (every miss under ``on_missing="measured"``, else only
+    before the first command), reading the same pre-step finger position the term reads. Call
+    :meth:`reset` at every episode start; the term starts open.
     """
-    gripper_action = action["gripper_controller"]
-    return gripper_action[..., :1] > threshold
+
+    _INPUTS = ("closedness", "openness", "sign", "open_sign")
+
+    def __init__(self, term, threshold: float = 0.5) -> None:
+        self.threshold = float(threshold)
+        if not hasattr(term, "input") and type(term).__name__ == "RobotArenaGripperController":
+            self.input = "robotarena"
+        else:
+            self.input = getattr(term, "input", None)
+            if self.input not in self._INPUTS:
+                raise ValueError(
+                    f"--use-weld cannot follow gripper term {type(term).__name__} (input={self.input!r}); "
+                    f"expected a GripperDecisionController with input in {self._INPUTS} or a "
+                    "RobotArenaGripperController."
+                )
+            if getattr(term, "sticky_repeats", 0):
+                raise ValueError("--use-weld cannot follow a sticky (Google-robot) gripper term.")
+        self.scale = float(getattr(term, "scale", 1.0))
+        self.term_threshold = float(getattr(term, "threshold", 0.5))
+        self.open_threshold = getattr(term, "open_threshold", None)
+        self.close_threshold = getattr(term, "close_threshold", None)
+        self.hold_steps = int(getattr(term, "hold_steps", 0) or 0)
+        self.zero_holds = bool(getattr(term, "zero_holds", False))
+        self.continuous = bool(getattr(term, "continuous", False))
+        self.snap_threshold = getattr(term, "snap_threshold", None)
+        self.on_missing = getattr(term, "on_missing", "hold")
+        self.term = term
+        self.reset()
+
+    def reset(self) -> None:
+        self._closed = None
+        self._hold_remaining = None
+        self._seen = None
+
+    def _closedness(self, raw: torch.Tensor) -> torch.Tensor:
+        if self.input == "sign":
+            return ((raw * self.scale) > 0).float()
+        if self.input == "open_sign":
+            return ((raw * self.scale) <= 0).float()
+        if self.input == "closedness":
+            return raw
+        return 1.0 - raw  # openness
+
+    def __call__(self, gripper_action) -> torch.Tensor:
+        raw = torch.as_tensor(gripper_action)
+        if raw.dtype == torch.bool:
+            raw = raw.float() * 2.0 - 1.0  # as the term reads a bool command (sign convention)
+        raw = raw[..., 0].to(torch.float32)
+        if self._closed is None:
+            self._closed = torch.zeros_like(raw, dtype=torch.bool)
+            self._hold_remaining = torch.zeros_like(raw, dtype=torch.long)
+            self._seen = torch.zeros_like(raw, dtype=torch.bool)
+        prev = self._closed
+        valid = ~torch.isnan(raw)
+        if self.input == "robotarena":
+            closed = raw > 0
+        else:
+            seed = ~valid if self.on_missing == "measured" else ~valid & ~self._seen
+            measured = self.term._measured_closedness().to(raw.device)
+            if self.input == "closedness":
+                seeded = measured
+            elif self.input == "openness":
+                seeded = 1.0 - measured
+            else:
+                closed_sign = torch.where(measured > 0.5, torch.ones_like(raw), -torch.ones_like(raw))
+                closed_sign = closed_sign if self.scale >= 0 else -closed_sign
+                seeded = closed_sign if self.input == "sign" else -closed_sign
+            raw = torch.where(seed, seeded, raw)
+            valid = valid | seed
+            self._seen = self._seen | valid
+            closedness = self._closedness(raw)
+            if self.continuous:
+                cmd = closedness.clamp(0.0, 1.0)
+                if self.snap_threshold is not None:
+                    cmd = torch.where(cmd > self.snap_threshold, torch.ones_like(cmd), cmd)
+                closed = cmd > self.threshold
+            elif self.input in ("sign", "open_sign"):
+                closed = closedness > 0.5
+                if self.zero_holds:
+                    closed = torch.where(raw == 0, prev, closed)
+            elif self.open_threshold is None:
+                closed = ~(raw > self.term_threshold) if self.input == "openness" else closedness > self.term_threshold
+            else:
+                holding = self._hold_remaining > 0
+                open_now = prev & (closedness < self.open_threshold)
+                close_now = ~prev & (closedness > self.close_threshold)
+                closed = torch.where(holding, prev, torch.where(prev, ~open_now, close_now))
+                changed = (closed != prev) & ~holding & valid
+                self._hold_remaining = torch.where(holding & valid, self._hold_remaining - 1, self._hold_remaining)
+                if self.hold_steps > 0:
+                    self._hold_remaining = torch.where(
+                        changed, torch.full_like(self._hold_remaining, self.hold_steps - 1), self._hold_remaining
+                    )
+        self._closed = torch.where(valid, closed, prev)
+        return self._closed.unsqueeze(-1)
 
 
 def check_nyx_vulkan_preflight(parser: ArgumentParser) -> None:
@@ -5321,6 +5729,22 @@ def main(argv: list[str] | None = None):
              "robot-default uses the mount baked into the robot config.",
     )
     parser.add_argument(
+        "--gripper-mount-yaw-deg",
+        type=float,
+        default=0.0,
+        help="Rotate the Robotiq weld about the arm's attachment z axis (degrees). 0 keeps Eden's "
+             "stock Franka-hand-style weld; the real DROID rig sits one 45-degree bolt position away "
+             "(measured on droid2; the benchmark uses 45). The wrist camera follows unless "
+             "--wrist-mount-yaw-deg is given.",
+    )
+    parser.add_argument(
+        "--wrist-mount-yaw-deg",
+        type=float,
+        default=None,
+        help="Rotate the wrist camera mount about its attach link z axis (degrees); defaults to "
+             "--gripper-mount-yaw-deg so camera and gripper turn together.",
+    )
+    parser.add_argument(
         "--wrist-render-scale",
         type=float,
         default=1.0,
@@ -5363,14 +5787,9 @@ def main(argv: list[str] | None = None):
                         choices=list(PI_DROID_PROFILES.keys()),
                         help="Named Pi DROID action-control profile for Franka evaluation.")
     parser.add_argument("--pi-droid-controller", type=str, default=None,
-                        choices=["velocity", "velocity_integrate", "position_integrate", "joint_position"],
-                        help="Optional controller override for Pi DROID; non-velocity modes are non-official fallbacks.")
-    parser.add_argument("--pi-droid-action-scale", type=parse_pi_droid_action_scale, default=None,
-                        help="Optional arm action-unit conversion override: one float for all "
-                             "joints, or 7 comma-separated floats for per-joint scaling. "
-                             "Official DROID profile uses pass-through 1.0.")
-    parser.add_argument("--pi-droid-velocity-clip", type=float, default=None,
-                        help="Optional absolute clipping bound for Pi DROID arm actions.")
+                        choices=["velocity", "velocity_integrate", "joint_position"],
+                        help="Optional controller override for Pi DROID: velocity or velocity_integrate "
+                             "(non-official) under the droid setup, joint_position under droid_jointpos.")
     parser.add_argument("--pi-droid-velocity-lag", type=str, default=None,
                         choices=["measured", "off"],
                         help="First-order lag on commanded joint velocity, modelling the real "
@@ -5403,34 +5822,25 @@ def main(argv: list[str] | None = None):
         action="store_true",
         help="Pass MolmoAct2 closedness in [0,1] to the Robotiq position controller instead of binarizing at 0.5.",
     )
-    parser.add_argument("--gr00t-gripper-open-threshold", type=float, default=0.40,
-                        help="GR00T DROID closedness threshold for switching from closed to open.")
-    parser.add_argument("--gr00t-gripper-close-threshold", type=float, default=0.60,
-                        help="GR00T DROID closedness threshold for switching from open to closed.")
-    parser.add_argument("--gr00t-gripper-hold-steps", type=int, default=4,
-                        help="GR00T DROID action chunks to hold a new gripper state after a transition.")
-    parser.add_argument(
-        "--gr00t-gripper-mode",
-        choices=["official-per-action", "stabilized-chunk"],
-        default="stabilized-chunk",
-        help="Official per-action 0.5 binarization or local chunk-mean stabilization.",
-    )
     parser.add_argument("--gr00t-debug", action="store_true",
-                        help="Print GR00T DROID gripper latch diagnostics.")
+                        help="Print GR00T DROID gripper diagnostics (official per-action > 0.5 rule).")
     parser.add_argument("--galaxea-debug", action="store_true",
                         help="Print GalaxeaVLA DROID gripper binarization diagnostics.")
     parser.add_argument(
         "--galaxea-gripper-mode",
         choices=["binary", "continuous-snap"],
-        default="binary",
-        help="Binary Galaxea gripper decoding or continuous closedness with a high-end snap.",
+        default="continuous-snap",
+        help="continuous-snap (default) reproduces droid-franka-client: continuous closedness, "
+        "snapped closed above the snap threshold, measured gripper on an omitted key. "
+        "binary thresholds closedness at 0.5.",
     )
     parser.add_argument("--galaxea-gripper-snap-threshold", type=float, default=0.8)
     parser.add_argument(
         "--weld-gripper-threshold",
         type=float,
         default=0.5,
-        help="Normalized gripper command above which grasp welding may engage.",
+        help="Commanded gripper closedness (read with the gripper term's input convention) above which "
+        "grasp welding may engage.",
     )
     parser.add_argument("--rldx-gripper-open-threshold", type=float, default=0.50,
                         help="RLDX-1 DROID closedness threshold for switching from closed to open.")
@@ -5439,7 +5849,8 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--rldx-gripper-hold-steps", type=int, default=0,
                         help="RLDX-1 DROID action steps to hold a new gripper state after a transition.")
     parser.add_argument("--rldx-setup", type=str, default="droid_eef_delta",
-                        choices=sorted(RLDX_SETUP_REGISTRY.keys()),
+                        # Unchecked when the rldx_1 adapter is absent: --model rldx is refused then.
+                        choices=sorted(RLDX_SETUP_REGISTRY.keys()) or None,
                         help="RLDX-1 embodiment schema. 'droid_eef_delta' is RLDX-1's own DROID "
                              "embodiment (primary/wrist video, EEF state, delta-EEF actions) and "
                              "matches RLWRLD/RLDX-1-MT-DROID served with --embodiment-tag OXE_DROID. "
@@ -5619,7 +6030,10 @@ def main(argv: list[str] | None = None):
         object_collision_decimate=None,
     )
     add_nyx_visual_calibration_arguments(parser)
+    add_object_settle_arguments(parser)
     args = parser.parse_args(argv)
+    validate_object_settle_args(parser, args)
+    require_policy_adapter(args.model)
 
     if args.sysid_profile_json is not None:
         # The shared SysID profile is normally resolved at import time from the
@@ -5643,11 +6057,6 @@ def main(argv: list[str] | None = None):
     if args.rec_gripper_plot and not args.rec:
         print("[recording] --rec-gripper-plot implies --rec; enabling base video recording.")
         args.rec = True
-    if args.gr00t_gripper_close_threshold < args.gr00t_gripper_open_threshold:
-        parser.error(
-            "--gr00t-gripper-close-threshold must be >= --gr00t-gripper-open-threshold "
-            "for hysteresis."
-        )
     if args.rldx_gripper_close_threshold < args.rldx_gripper_open_threshold:
         parser.error(
             "--rldx-gripper-close-threshold must be >= --rldx-gripper-open-threshold "
@@ -5869,6 +6278,22 @@ def main(argv: list[str] | None = None):
             f"[0, {available_pi_overlap}] for pred={pi_droid_profile.pred_action_horizon} "
             f"and exec={pi_droid_profile.exec_horizon}."
         )
+    if args.model == "pi" and args.robot == "franka":
+        # Eden's droid_jointpos setup drives an implicit PD and reads none of the velocity fields.
+        if pi_droid_profile.policy_setup == "droid_jointpos" and (
+            pi_droid_profile.controller != "joint_position"
+            or pi_droid_profile.velocity_lag is not None
+            or pi_droid_profile.velocity_compensation is not None
+        ):
+            parser.error(
+                f"--pi-droid-profile {pi_droid_profile.name} (droid_jointpos) takes the server's absolute "
+                "joint targets: it needs controller joint_position and no velocity lag or compensation."
+            )
+        if pi_droid_profile.policy_setup == "droid" and pi_droid_profile.controller == "joint_position":
+            parser.error(
+                f"--pi-droid-profile {pi_droid_profile.name} (droid) sends joint velocities; "
+                "--pi-droid-controller must be velocity or velocity_integrate."
+            )
 
     # -------- Resolve paths --------
     # scene_meta_dir : holds intrinsics/extrinsics/transformations.json/lang.txt
@@ -6007,8 +6432,6 @@ def main(argv: list[str] | None = None):
             f"name={pi_droid_profile.name} "
             f"setup={pi_droid_profile.policy_setup} "
             f"controller={pi_droid_profile.controller} "
-            f"action_scale={format_pi_droid_action_scale(pi_droid_profile.action_scale)} "
-            f"clip={pi_droid_profile.velocity_clip:.3f} "
             f"velocity_lag={'measured' if pi_droid_profile.velocity_lag else 'off'} "
             f"velocity_compensation={'on' if pi_droid_profile.velocity_compensation else 'off'} "
             f"pred_horizon={pi_droid_profile.pred_action_horizon} "
@@ -6017,13 +6440,7 @@ def main(argv: list[str] | None = None):
             f"gripper_threshold={pi_droid_profile.gripper_threshold:.3f}"
         )
     if args.model == "gr00t" and args.robot == "franka":
-        print(
-            "[policy] GR00T DROID gripper "
-            f"mode={args.gr00t_gripper_mode} "
-            f"close_threshold={args.gr00t_gripper_close_threshold:.3f} "
-            f"open_threshold={args.gr00t_gripper_open_threshold:.3f} "
-            f"hold_steps={args.gr00t_gripper_hold_steps}"
-        )
+        print("[policy] GR00T DROID gripper mode=official-per-action close_threshold=0.500 (strict >)")
     if args.model == "molmoact2" and args.robot == "franka":
         print(
             "[policy] MolmoAct2 DROID gripper "
@@ -6298,9 +6715,7 @@ def main(argv: list[str] | None = None):
         if args.nyx_robot_material_correction:
             robot_cache_dir = cache_root
             if args.robot == "franka":
-                franka_source_xml = _resolve_first_existing_eden_asset(
-                    ROBOT_MJCF_SOURCE_CANDIDATES["franka"]
-                )
+                franka_source_xml = _resolve_robot_mjcf("franka")
                 if franka_source_xml is None:
                     print("[nyx robot material] WARNING: could not resolve Franka MJCF; using original asset.")
                 else:
@@ -6315,9 +6730,7 @@ def main(argv: list[str] | None = None):
                         specular_scale=args.nyx_robot_specular_scale,
                         shininess_scale=args.nyx_robot_shininess_scale,
                     )
-                robotiq_source_xml = _resolve_first_existing_eden_asset(
-                    ROBOT_MJCF_SOURCE_CANDIDATES["robotiq"]
-                )
+                robotiq_source_xml = _resolve_robot_mjcf("robotiq")
                 if robotiq_source_xml is None:
                     print("[nyx robot material] WARNING: could not resolve Robotiq MJCF; using original asset.")
                 else:
@@ -6336,9 +6749,7 @@ def main(argv: list[str] | None = None):
                         ),
                     )
             elif args.robot == "widowx":
-                widowx_source_xml = _resolve_first_existing_eden_asset(
-                    ROBOT_MJCF_SOURCE_CANDIDATES["widowx"]
-                )
+                widowx_source_xml = _resolve_robot_mjcf("widowx")
                 if widowx_source_xml is None:
                     print("[nyx robot material] WARNING: could not resolve WidowX MJCF; using original asset.")
                 else:
@@ -6355,6 +6766,38 @@ def main(argv: list[str] | None = None):
                     )
         else:
             print("[nyx robot material] disabled; using original robot MJCF assets.")
+    if (
+        args.robot == "franka"
+        and robotiq_file_override is None
+        and args.gripper_collision_profile == "high-fidelity-eef"
+    ):
+        # The high-fidelity pad box is physics, not rendering: the gsplat backend and Nyx without
+        # material correction get the same pads, with the materials left as they are (neutral scales),
+        # so the gripper's contact model does not depend on render settings. (Eden's own 2F85 now ships
+        # a different pad box, friction 1.2.)
+        robotiq_source_xml = _resolve_robot_mjcf("robotiq")
+        if robotiq_source_xml is None:
+            print("[gripper pads] WARNING: could not resolve Robotiq MJCF; using its own pads.")
+        else:
+            if args.cache_dir is not None:
+                pad_cache_root = args.cache_dir
+            elif args.scene_root is not None:
+                pad_cache_root = os.path.join(rec_dir, ".cache", args.scene_name)
+            else:
+                pad_cache_root = os.path.dirname(result_path) if result_path is not None else rec_dir
+            os.makedirs(pad_cache_root, exist_ok=True)
+            robotiq_file_override = cached_adjusted_robot_mjcf_for_nyx(
+                robotiq_source_xml,
+                pad_cache_root,
+                "robotiq",
+                bright_material_scale=1.0,
+                bright_material_gamma=1.0,
+                dark_material_scale=1.0,
+                dark_material_gamma=1.0,
+                specular_scale=1.0,
+                shininess_scale=1.0,
+                continuous_robotiq_pads=True,
+            )
     object_metadata_by_count = load_scene_object_metadata(scene_meta_dir)
     if object_metadata_by_count:
         print(
@@ -6430,14 +6873,6 @@ def main(argv: list[str] | None = None):
         performance_mode=True
     )
 
-    # Do not import eden.options.scenes.worldlabs.modern_kitchen here: its class bodies
-    # instantiate PCDOptions for the kitchen splat, which resolves (and tries to download)
-    # an asset the DROID benchmark never uses. CustomSplatOptions carries no default asset.
-    from eden.options.scenes.worldlabs.custom import (
-        CustomSplatOptions,
-        CustomSceneOptions,
-    )
-
     legacy_splat_opts = CustomSplatOptions(
         sh_degree=1,
         background=PCDOptions(
@@ -6453,8 +6888,14 @@ def main(argv: list[str] | None = None):
     )
     splat_opts = legacy_splat_opts
     if args.splat_backend == "nyx":
-        from eden.options.splat import legacy_to_nyx_splat_options
         from eden.envs.nyx_splat import NyxSplatEnvBase
+        from eden.options.splat import NyxSplatOptions
+
+        if args.nyx_key_light_type == "area":
+            raise ValueError(
+                "--nyx-key-light-type=area needs area-light support that no gs-nyx-plugin release ships and "
+                "Eden's Nyx env no longer patches in (eden#1246). Use --nyx-key-light-type point (the default)."
+            )
 
         key_light = {
                 "type": args.nyx_key_light_type,
@@ -6468,9 +6909,6 @@ def main(argv: list[str] | None = None):
                 "range": 100.0,
                 "shadow": args.nyx_point_shadow,
             }
-        if args.nyx_key_light_type == "area":
-            key_light["shape"] = args.nyx_area_shape
-            key_light["rotation"] = tuple(float(value) for value in args.nyx_area_rotation)
         nyx_lights = [key_light]
         if args.nyx_table_bounce_fallback_intensity > 0.0:
             from robotarena360.render.gaussian_shadow import build_table_bounce_spot_lights
@@ -6495,20 +6933,37 @@ def main(argv: list[str] | None = None):
                 "[render] table-bounce fallback "
                 f"intensity={args.nyx_table_bounce_fallback_intensity:.3f} spots={len(bounce_lights)}"
             )
-        splat_opts = legacy_to_nyx_splat_options(
-            legacy_splat_opts,
+        # Eden's Nyx env places a splat at PCDOptions.pos (its final world position) and ignores
+        # PCDOptions.scale (eden#1246): the scene scale is baked into a cached PLY and the splat sits at
+        # the world translation (tx, ty, tz) = collider_pos, as the legacy scale * pos convention did.
+        # Splat options keep their PCDs as extras collected into ``pcds``; there is no ``background`` field.
+        legacy_background = legacy_splat_opts.pcds["background"]
+        nyx_background = PCDOptions(
+            path=scaled_splat_ply(
+                resolve_eden_asset_path(legacy_background.path),
+                float(SCENE_SCALE),
+                cache_dir=(
+                    os.path.join(args.cache_dir, "scaled_splats")
+                    if args.cache_dir is not None
+                    else None
+                ),
+            ),
+            pos=collider_pos,
+            quat=optimised_splat_quat,
+        )
+        splat_opts = NyxSplatOptions(
+            background=nyx_background,
             spp=args.nyx_spp,
             denoise=args.nyx_denoise,
-            max_pt_depth=args.nyx_max_path_depth,
+            # --nyx-max-path-depth is not forwarded: no gs-nyx-plugin release has a path-depth setting, and
+            # NyxSplatOptions rejects one. The flag stays for nyx_visual_calibration.py's records.
             lights=nyx_lights,
             env_map_paths=[NyxSplatEnvBase._default_constant_env_map_uri(args.nyx_env_brightness)],
             tone_mapper=args.nyx_tone_mapper,
         )
         print(
-            "[render] Nyx backend selected. Light-field scale/tint/multiplier "
-            "support depends on the installed gs_nyx SDK; Eden will apply the "
-            "supported fields and warn if an important field is unavailable. "
-            "Default Nyx point lighting and a neutral environment "
+            f"[render] Nyx backend selected; scene scale {float(SCENE_SCALE):.6g} is baked into "
+            f"{nyx_background.path}. Default Nyx point lighting and a neutral environment "
             f"map are enabled for rigid GLB visibility "
             f"(env={args.nyx_env_brightness:.3f}, "
             f"spp={args.nyx_spp}, denoise={args.nyx_denoise}, "
@@ -6714,14 +7169,21 @@ def main(argv: list[str] | None = None):
         franka_file_override=franka_file_override,
         robotiq_file_override=robotiq_file_override,
         widowx_file_override=widowx_file_override,
+        gripper_mount_yaw_deg=args.gripper_mount_yaw_deg,
     )
     control_dt = float(sim_dt * decimation)
     policy_action_period_s = (
-        pi_droid_profile.action_period_s
-        if args.model == "pi" and pi_droid_profile is not None
+        # Eden's pi DROID setups execute one action row per DROID control step.
+        DROID_CONTROL_PERIOD_S
+        if args.model == "pi" and robot_cfg["name"] == "franka"
         else (
+            # DROID clients run at DROID's 15 Hz control rate (Galaxea droid-franka-client, GR00T
+            # main_gr00t.py, and the RobotEnv control_hz=15 data MolmoAct2-DROID and
+            # Cosmos3-Nano-Policy-DROID were trained on; those two used the legacy 64 ms period
+            # before Eden's clients started checking it).
             1.0 / 15.0
             if args.model == "galaxea"
+            or (args.model in ("gr00t", "molmoact2", "cosmos3") and robot_cfg["name"] == "franka")
             else (
                 RLDX_DROID_ACTION_PERIOD_S
                 if args.model == "rldx"
@@ -6783,7 +7245,13 @@ def main(argv: list[str] | None = None):
     robot_cfg["arm_action_delay_s"] = delay_steps * control_dt
     robot_cfg["arm_action_delay_source"] = delay_source
     wrist_camera_mount = resolve_wrist_camera_mount(
-        robot_cfg, args.wrist_camera_profile
+        robot_cfg,
+        args.wrist_camera_profile,
+        mount_yaw_deg=(
+            args.wrist_mount_yaw_deg
+            if args.wrist_mount_yaw_deg is not None
+            else args.gripper_mount_yaw_deg
+        ),
     )
     print(f"[robot] using {args.robot}  ee_link={robot_cfg['ee_link']}  arm_dofs={robot_cfg['arm_dofs']}")
     print(
@@ -6820,6 +7288,9 @@ def main(argv: list[str] | None = None):
             "rldx_action_scale": args.rldx_action_scale,
             "rldx_rot_scale": args.rldx_rot_scale,
             "rldx_arm_route": args.rldx_arm_route,
+            "rldx_gripper_open_threshold": args.rldx_gripper_open_threshold,
+            "rldx_gripper_close_threshold": args.rldx_gripper_close_threshold,
+            "rldx_gripper_hold_steps": args.rldx_gripper_hold_steps,
         }
         if args.model == "rldx"
         else {}
@@ -6832,6 +7303,9 @@ def main(argv: list[str] | None = None):
         use_weld=args.use_weld,
         background_entity_names=collision_background_entity_names,
         cosmos3_secondary_camera=cosmos3_secondary_camera,
+        galaxea_gripper_mode=args.galaxea_gripper_mode,
+        galaxea_gripper_snap_threshold=args.galaxea_gripper_snap_threshold,
+        molmoact2_continuous_gripper=args.molmoact2_continuous_gripper,
         **rldx_action_obs_kwargs,
     )
 
@@ -6891,6 +7365,17 @@ def main(argv: list[str] | None = None):
             )
 
     camera_background_entity_names = ["background", "plane"]
+    # The gsplat env shows the splat behind these entities only in a camera that declares a
+    # SplatComposite overlay (Eden's replacement for CameraOptions.background_entities). Nyx
+    # path-traces the splat itself; its sensor cameras never composited a background.
+    if args.splat_backend == "nyx":
+        camera_background_kwargs = {}
+    else:
+        from eden.entities.camera_overlays import SplatComposite
+
+        camera_background_kwargs = {
+            "overlays": [SplatComposite.configure(entities=list(camera_background_entity_names))]
+        }
 
     # Keep the environment's own episode horizon beyond the requested policy
     # rollout.  Derive this from the selected policy profile rather than
@@ -6943,7 +7428,7 @@ def main(argv: list[str] | None = None):
                     cam_up=tuple(float(v) for v in exterior_up),
                     cam_fov=float(fov_y),
                     cam_resolution=(W, H),
-                    background_entities=camera_background_entity_names,
+                    **camera_background_kwargs,
                 )
                 for exterior_name, exterior_pos, exterior_lookat, exterior_up in exterior_camera_views
             },
@@ -6967,7 +7452,7 @@ def main(argv: list[str] | None = None):
                 attach_link_name=wrist_camera_mount["attach_link_name"],
                 attach_offset=wrist_camera_mount["attach_offset"],
                 attach_quat=wrist_camera_mount["attach_quat"],
-                background_entities=camera_background_entity_names,
+                **camera_background_kwargs,
             ),
         ),
         action_options=action_options,
@@ -7132,9 +7617,13 @@ def main(argv: list[str] | None = None):
             surface_quat = surface_options.default_root_quat
             env.entities[surface_name].set_quat(surface_quat, relative=False)
 
-    for safe_key, quat_wxyz in object_quats.items():
-        if safe_key in env.entities:
-            env.entities[safe_key].set_quat(quat_wxyz, relative=False)
+    # Objects are NOT re-oriented here. Eden's post_build already wrote each object's
+    # default_root_quat (== object_quats) in the authored mesh frame (relative=True), the frame
+    # the transformations.json / GPT6 poses are expressed in. The old evaluator re-applied it
+    # with relative=False: harmless on Genesis 1.2, but on Genesis >= 1.4 that is the solver frame
+    # (centre of mass + principal axes of a free body), so every object came out rotated by its
+    # own inertial alignment (droid2's tiger by 12 deg, enough to topple it) and reset_state below
+    # captured that pose for every episode.
 
     shadow_excluded_names = {
         *camera_background_entity_names,
@@ -7460,13 +7949,12 @@ def main(argv: list[str] | None = None):
         pi_debug=args.pi_debug,
         pi_droid_profile=pi_droid_profile,
         pi_droid_temporal_ensemble_steps=args.pi_droid_temporal_ensemble_steps,
+        policy_clock_period_s=(
+            policy_action_period_s if separate_policy_clock_enabled else None
+        ),
         molmoact2_continuous_gripper=args.molmoact2_continuous_gripper,
         galaxea_gripper_mode=args.galaxea_gripper_mode,
         galaxea_gripper_snap_threshold=args.galaxea_gripper_snap_threshold,
-        gr00t_gripper_open_threshold=args.gr00t_gripper_open_threshold,
-        gr00t_gripper_close_threshold=args.gr00t_gripper_close_threshold,
-        gr00t_gripper_hold_steps=args.gr00t_gripper_hold_steps,
-        gr00t_gripper_mode=args.gr00t_gripper_mode,
         gr00t_debug=args.gr00t_debug,
         galaxea_debug=args.galaxea_debug,
         rldx_gripper_open_threshold=args.rldx_gripper_open_threshold,
@@ -7492,7 +7980,7 @@ def main(argv: list[str] | None = None):
             policy=policy,
             profile=pi_droid_profile,
             output_path=args.pi_droid_diagnostics_out,
-            policy_action_period_s=pi_droid_profile.action_period_s,
+            policy_action_period_s=policy_action_period_s,
         )
         print(f"[policy] Pi DROID diagnostics -> {args.pi_droid_diagnostics_out}")
 
@@ -7529,7 +8017,7 @@ def main(argv: list[str] | None = None):
                 "droid_reset_source": droid_reset_path,
                 "initial_arm_q": robot_cfg.get("initial_arm_q"),
                 "rldx_exec_horizon": (
-                    getattr(policy, "_exec_horizon", None)
+                    getattr(policy, "exec_horizon", None)
                     if args.model == "rldx"
                     else None
                 ),
@@ -7630,6 +8118,15 @@ def main(argv: list[str] | None = None):
     if args.rec:
         os.makedirs(rec_dir, exist_ok=True)
 
+    # The weld follows the env gripper term's own open/close decision (built here so an
+    # unsupported gripper term fails before the rollout, not on its first step).
+    weld_follower = (
+        WeldFromGripperDecision(
+            env.action_manager.terms.get("gripper_controller"), threshold=args.weld_gripper_threshold
+        )
+        if args.use_weld
+        else None
+    )
     print("Starting rollout...")
     print(f"Task: {task_description}")
     successes = 0
@@ -7637,6 +8134,8 @@ def main(argv: list[str] | None = None):
         print(f"\nEpisode {ep + 1}/{args.episodes}")
         episode_wall_started = time.perf_counter()
         episode_env_steps = 0
+        if weld_follower is not None:
+            weld_follower.reset()
         for gate in action_render_gates.values():
             gate.invalidate()
         obs, _ = env.reset()
@@ -7674,14 +8173,42 @@ def main(argv: list[str] | None = None):
                     "log": list(asset_init_episode_log),
                 }
             )
+        if args.object_settle_on_reset and scene_objects:
+            # Settle the objects at their commanded (refined or randomized) poses before the
+            # warmup, as the GPT6 layout was validated; otherwise they fall from their load
+            # height during the warmup and can tip over. Cameras sit behind the render gates
+            # here, so the settle steps are physics only.
+            try:
+                settle_report = settle_objects(
+                    env,
+                    list(scene_objects.keys()),
+                    steps=args.object_settle_steps,
+                    mode=args.object_settle_mode,
+                    hold_steps=args.object_settle_hold_steps,
+                    hold_until_rest=args.object_settle_hold_until_rest,
+                    object_names={
+                        key: str(value.get("object_name", key))
+                        for key, value in object_material_resolutions.items()
+                    },
+                )
+                for line in settle_report.log_lines():
+                    print(f"  [object settle] {line}")
+            except Exception as exc:
+                print(f"  [object settle] SIM ERROR: {exc}")
+            for gate in action_render_gates.values():
+                gate.invalidate()
+            try:
+                obs = env.observation_manager.compute(update_history=True)
+            except Exception as exc:  # pragma: no cover - defensive; warmup re-renders anyway
+                print(f"  [object settle] WARNING: observation refresh failed: {exc}")
         refit_shadow_light_frustum(f"episode {ep + 1}")
         if sim_stats_recorder is not None:
             sim_stats_recorder.start_episode()
         if hasattr(policy, "reset_server"):
-            try:
-                policy.reset_server()
-            except Exception as e:
-                print(f"  [reset] WARNING: reset_server failed: {e}")
+            # Let a failure stop the run: a server that missed its reset starts this episode from
+            # the previous one's state (e.g. GalaxeaVLA's cached chunk). Policies without a server
+            # reset API send nothing here, and RldxPolicy already treats its reset as advisory.
+            policy.reset_server()
 
         episode_gripper_values: list[float] = []
         episode_gripper_steps: list[int] = []
@@ -7911,10 +8438,8 @@ def main(argv: list[str] | None = None):
                             action[settle_key], dtype=np.float64
                         ).reshape(-1)
                         break
-            if args.use_weld:
-                action["welding_controller"] = welding_action_from_gripper_action(
-                    action, threshold=args.weld_gripper_threshold
-                )
+            if weld_follower is not None:
+                action["welding_controller"] = weld_follower(action["gripper_controller"])
             try:
                 obs, _, _, _, _ = env.step(action)
                 episode_env_steps += 1

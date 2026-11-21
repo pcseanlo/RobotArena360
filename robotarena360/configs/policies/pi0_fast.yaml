@@ -8,5 +8,4 @@ policy:
     profile: pi0_fast_droid_jointpos # 10-action prediction horizon
     temporal_ensemble_steps: 0
     exec_horizon: null
-    action_scale: null
     velocity_compensation: null

@@ -66,6 +66,13 @@ def _quat_tuple(values: Any) -> tuple[float, float, float, float]:
     return (vals[0], vals[1], vals[2], vals[3])
 
 
+# Where and when the source mesh sat on the machine that built a cache entry. Pre-cropped colliders ship
+# with the assets, built elsewhere, so these differ on every install; comparing them made every run
+# rebuild the shipped crop and overwrite it in the asset folder. The source size and every crop and
+# placement parameter still have to match.
+_MACHINE_LOCAL_METADATA_KEYS = frozenset({"source", "source_mtime_ns"})
+
+
 def _metadata_matches(path: str, metadata: dict[str, Any]) -> bool:
     meta_path = path + ".json"
     if not os.path.exists(path) or not os.path.exists(meta_path):
@@ -75,7 +82,13 @@ def _metadata_matches(path: str, metadata: dict[str, Any]) -> bool:
             existing = json.load(handle)
     except Exception:
         return False
-    return existing == metadata
+    if not isinstance(existing, dict):
+        return False
+
+    def portable(entry: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in entry.items() if key not in _MACHINE_LOCAL_METADATA_KEYS}
+
+    return portable(existing) == portable(metadata)
 
 
 def _write_metadata(path: str, metadata: dict[str, Any]) -> None:

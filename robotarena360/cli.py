@@ -7,6 +7,8 @@ import datetime as _dt
 import json
 import os
 import shlex
+import signal
+import subprocess
 import sys
 import traceback
 
@@ -116,6 +118,26 @@ def cmd_list_scenes(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_evaluator(argv: list[str]) -> int:
+    """Run ``evaluator.main(argv)`` for one scene in a fresh Python process and return its exit code.
+
+    One process per scene, as the upstream shell loop runs it: gs-nyx keeps process-global renderer
+    state that Genesis' teardown does not release, so a second scene in the same process starts on a
+    half-destroyed Nyx ("Singleton already initialized") and a later one can segfault.
+    """
+    code = "import sys; from robotarena360.evaluator import main; main(sys.argv[1:])"
+    return subprocess.call([sys.executable, "-c", code, *argv])
+
+
+def _describe_exit(code: int) -> str:
+    if code < 0:
+        try:
+            return f"was killed by {signal.Signals(-code).name}"
+        except ValueError:
+            return f"was killed by signal {-code}"
+    return f"exited with {code}"
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     cfg = _load(args)
     assets_root = ra_paths.resolve_assets_root(ra_config.get_path(cfg, "assets.root"))
@@ -177,9 +199,6 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 1
         print("[ra360] policy server is up")
 
-    # Import lazily: the evaluator needs genesis/torch/eden at import time.
-    from robotarena360 import evaluator
-
     benchmark_scenes = list(ra_config.get_path(cfg, "run.scenes") or [])
     min_episodes = int(ra_config.get_path(cfg, "scoring.min_episodes", 4) or 0)
 
@@ -202,17 +221,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     failed: list[str] = []
     for index, scene in enumerate(scenes, 1):
         print(f"\n===== [{index}/{len(scenes)}] {scene} =====")
-        print("[ra360] " + shlex.join(["ra360-evaluator", *per_scene_argv[scene]]))
-        try:
-            evaluator.main(per_scene_argv[scene])
-        except SystemExit as exc:  # argparse errors inside the evaluator
-            if exc.code not in (None, 0):
-                failed.append(scene)
-                print(f"ERROR: evaluator exited with {exc.code} for scene {scene}", file=sys.stderr)
-        except Exception:
+        print("[ra360] " + shlex.join(["ra360-evaluator", *per_scene_argv[scene]]), flush=True)
+        code = run_evaluator(per_scene_argv[scene])
+        if code != 0:
             failed.append(scene)
-            traceback.print_exc()
-            print(f"ERROR: evaluation failed for scene {scene}; continuing.", file=sys.stderr)
+            print(f"ERROR: evaluator {_describe_exit(code)} for scene {scene}; continuing.", file=sys.stderr)
             if args.fail_fast:
                 break
         if not args.no_score and index < len(scenes):

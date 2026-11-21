@@ -86,8 +86,10 @@ apptainer exec --nv --cleanenv --pwd /workspace --env CUDA_VISIBLE_DEVICES=1 \
 
 ## Eden-side adapters
 
-The evaluator drives each server through the policy adapters in the RobotArena360 branch
-of Eden (`eden/extensions/policies/{pi,gr00t,molmoact2,galaxeavla,rldx_1,cosmos3}`). Those
+The evaluator drives each server through the policy adapters in the Eden submodule
+(`eden/extensions/policies/{pi,gr00t,molmoact2,galaxeavla,cosmos3}`). The RLDX-1 adapter
+(`rldx_1`) is not in public Eden: `--policy rldx` needs an Eden checkout that carries it (the
+lab's `robotarena360` branch), and the runner refuses it otherwise. Those
 adapters own the observation packing (camera names, resolution, proprio layout) and the
 action decoding (joint-position vs. velocity vs. EEF delta); the YAML policy block only
 tunes the gripper handling on top of them.

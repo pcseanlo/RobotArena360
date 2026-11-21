@@ -8,5 +8,4 @@ policy:
     profile: official_droid_jointpos
     temporal_ensemble_steps: 0
     exec_horizon: null               # null = official 8 of the 15 predicted actions
-    action_scale: null
     velocity_compensation: null

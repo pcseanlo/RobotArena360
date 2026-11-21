@@ -6,20 +6,25 @@
 #
 # Required environment:
 #   EDEN_CONTAINER   path to eden.sif
-#   EDEN_ROOT        Eden checkout whose .venv has robotarena360 installed (pip install -e .)
 # Optional:
+#   EDEN_ROOT        Eden checkout whose .venv has robotarena360 installed (pip install -e .)
+#                    (default: the Eden submodule, <repo>/Eden)
 #   ROBOTARENA360_ASSETS   asset release directory (default: <repo>/RobotArena360_assets)
+#   EDEN_ASSETS_DIR  where Eden downloads robot/object assets (default: <repo>/.cache/eden_assets;
+#                    Eden's own default, ~/.cache/eden/assets, does not persist under --no-home)
 #   RA360_ROOT       this repository (default: two levels up from this script)
 #   EXTRA_BINDS      additional "-B host:container" arguments
 set -euo pipefail
 
 : "${EDEN_CONTAINER:?set EDEN_CONTAINER to the eden.sif path}"
-: "${EDEN_ROOT:?set EDEN_ROOT to the Eden checkout}"
 RA360_ROOT=${RA360_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}
+EDEN_ROOT=${EDEN_ROOT:-$RA360_ROOT/Eden}
+[[ -f "$EDEN_ROOT/pyproject.toml" ]] || { echo "Eden not found at $EDEN_ROOT (git submodule update --init, or set EDEN_ROOT)" >&2; exit 2; }
+EDEN_ASSETS_DIR=${EDEN_ASSETS_DIR:-$RA360_ROOT/.cache/eden_assets}
 ROBOTARENA360_ASSETS=${ROBOTARENA360_ASSETS:-$RA360_ROOT/RobotArena360_assets}
 [[ -d "$ROBOTARENA360_ASSETS" ]] || { echo "assets not found at $ROBOTARENA360_ASSETS (run scripts/download_assets.sh or set ROBOTARENA360_ASSETS)" >&2; exit 2; }
 
-mkdir -p "$HOME/.cache/huggingface" "$HOME/.cache/uv" "$HOME/.nv/ComputeCache" "$HOME/.triton"
+mkdir -p "$HOME/.cache/huggingface" "$HOME/.cache/uv" "$HOME/.nv/ComputeCache" "$HOME/.triton" "$EDEN_ASSETS_DIR"
 apptainer_tmp=${APPTAINER_TMPDIR:-"/tmp/${USER:-ra360}/apptainer-${SLURM_JOB_ID:-manual}"}
 mkdir -p "$apptainer_tmp"
 
@@ -34,6 +39,7 @@ exec apptainer exec --nv \
   -B "$EDEN_ROOT:/workspace/project" \
   -B "$RA360_ROOT:$RA360_ROOT" \
   -B "$ROBOTARENA360_ASSETS:$ROBOTARENA360_ASSETS" \
+  -B "$EDEN_ASSETS_DIR:$EDEN_ASSETS_DIR" \
   -B "$HOME/.cache/huggingface:$HOME/.cache/huggingface" \
   -B "$HOME/.cache/uv:$HOME/.cache/uv" \
   -B "$HOME/.nv/ComputeCache:$HOME/.nv/ComputeCache" \
@@ -44,6 +50,7 @@ exec apptainer exec --nv \
   --env "HF_HOME=$HOME/.cache/huggingface" \
   --env "UV_CACHE_DIR=$HOME/.cache/uv" \
   --env "ROBOTARENA360_ASSETS=$ROBOTARENA360_ASSETS" \
+  --env "EDEN_ASSETS_DIR=$EDEN_ASSETS_DIR" \
   --env "RA360_ROOT=$RA360_ROOT" \
   "$EDEN_CONTAINER" \
   bash -lc '

@@ -45,47 +45,58 @@ a host-side Python or venv on `PATH` and report the wrong interpreter.
 
 ## 2. Create the Eden venv inside the container
 
-The venv is created once, inside the container, in the Eden checkout that will later be
-bound at `/workspace/project`. `uv` downloads its own CPython 3.11 (the image's system
-Python is 3.10 on 22.04); keep that interpreter inside the bound directory, otherwise the
-venv's `python` symlink points at a host path the container cannot see.
+The venv is created once, inside the container, in the Eden submodule (`<repo>/Eden`, which the
+runner binds at `/workspace/project`). Eden needs Python 3.12 (the pinned `gs-nyx` 0.1.9 has no
+3.13 wheels), so `uv` downloads its own
+CPython 3.12 (the image's system Python is 3.10 on 22.04); keep that interpreter inside a bound
+directory, otherwise the venv's `python` symlink points at a host path the container cannot see.
+Run `uv sync` from the submodule's real path (bound at the same path) rather than from
+`/workspace/project`: the venv then records host paths, so it also works outside the container
+(`Eden/.venv/bin/python -m pytest ...`).
 
 ```bash
-export EDEN_ROOT=/path/to/Eden          # branch robotarena360
-export RA360_ROOT=/path/to/RobotArena360
+export RA360_ROOT=/path/to/RobotArena360   # with the submodule checked out: git submodule update --init
 apptainer shell --nv --no-home \
-  -B "$EDEN_ROOT:/workspace/project" -B "$RA360_ROOT:$RA360_ROOT" \
+  -B "$RA360_ROOT/Eden:/workspace/project" -B "$RA360_ROOT:$RA360_ROOT" \
   -B "$HOME/.cache/uv:$HOME/.cache/uv" \
   --env UV_CACHE_DIR="$HOME/.cache/uv" \
-  --env UV_PYTHON_INSTALL_DIR=/workspace/project/.uv-python \
+  --env UV_PYTHON_INSTALL_DIR="$RA360_ROOT/.uv-python" \
   eden.sif
 
 # inside the container
-cd /workspace/project
-uv sync --python 3.11 --extra nyx --extra all
+cd "$RA360_ROOT/Eden"
+uv sync --python 3.12 --extra nyx --extra all
 source .venv/bin/activate
 uv pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 \
   --index-url https://download.pytorch.org/whl/cu128
-uv pip install --no-deps -e "$RA360_ROOT"    # editable: source edits take effect immediately
+uv pip install -e "$RA360_ROOT"    # editable: source edits take effect immediately
 ```
 
-Use `-e` for RobotArena360. A plain `uv pip install .` copies a snapshot into site-packages
+Install RobotArena360 with its dependencies: they add the policy clients' wire encodings
+(`json-numpy`, `msgpack-numpy`) that Eden's `all` extra leaves out, and nothing in Eden's
+environment is downgraded. Use `-e` for RobotArena360. A plain `uv pip install .` copies a snapshot into site-packages
 that shadows the checkout, and every later edit is silently ignored. `uv sync` without
 `--inexact` removes packages that are not in Eden's lock file, RobotArena360 included, so
 re-run the last line after any sync.
 
 `UV_PYTHON_INSTALL_DIR` is only needed once, when the venv is created; the venv remembers
-the interpreter path. `.uv-python/` should be git-ignored in the Eden checkout.
+the interpreter path. `<repo>/.uv-python/` is git-ignored.
+
+Eden pins the released `genesis-world==1.4.7`, so `uv sync` and a plain `pip install -e "./Eden[nyx,all]"`
+resolve the same Genesis.
 
 ## 3. Run
 
 `scripts/slurm/container_env.sh` wraps any command in the container with the binds and
 the Vulkan setup the Nyx renderer needs (it writes an ICD file pointing at the NVIDIA
 libraries that `--nv` injects, and creates `XDG_RUNTIME_DIR`). It activates
-`/workspace/project/.venv` and runs the command from the RobotArena360 checkout.
+`/workspace/project/.venv` and runs the command from the RobotArena360 checkout. It also sets
+`EDEN_ASSETS_DIR` (where Eden downloads robot and object assets) to `<repo>/.cache/eden_assets`:
+Eden's default, `~/.cache/eden/assets`, is not persisted under `--no-home`.
 
 ```bash
-export EDEN_CONTAINER=/path/to/eden.sif EDEN_ROOT=/path/to/Eden
+export EDEN_CONTAINER=/path/to/eden.sif
+export EDEN_ROOT=/path/to/Eden                                 # optional, default <repo>/Eden (the submodule)
 export ROBOTARENA360_ASSETS=/path/to/RobotArena360_assets      # optional, default <repo>/RobotArena360_assets
 
 bash scripts/slurm/container_env.sh ra360 list-scenes
@@ -112,24 +123,25 @@ bash scripts/slurm/container_env.sh python /workspace/project/examples/recipes/r
 
 For deployments without a shared filesystem, bake Eden and RobotArena360 into the image.
 The venv then lives in the image at `/workspace/project/.venv`, and `EDEN_ROOT` is not
-bound.
+bound. The Eden checkout is the submodule's branch, cloned on its own.
 
 ```dockerfile
 FROM bungeeee/ubuntu22.04-cuda-uv:latest
 
-ARG EDEN_REF=robotarena360
+ARG EDEN_REF=main
 ARG RA360_REF=main
 ENV UV_PYTHON_INSTALL_DIR=/workspace/project/.uv-python \
-    UV_CACHE_DIR=/opt/uv-cache
+    UV_CACHE_DIR=/opt/uv-cache \
+    EDEN_ASSETS_DIR=/workspace/eden_assets
 
-RUN git clone --depth 1 -b ${EDEN_REF} https://github.com/Kashu7100/Eden.git /workspace/project \
+RUN git clone --depth 1 -b ${EDEN_REF} https://github.com/pcseanlo/Eden.git /workspace/project \
  && git clone --depth 1 -b ${RA360_REF} https://github.com/pcseanlo/RobotArena360.git /workspace/RobotArena360
 
 WORKDIR /workspace/project
-RUN uv sync --python 3.11 --extra nyx --extra all \
+RUN uv sync --python 3.12 --extra nyx --extra all \
  && uv pip install torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0 \
       --index-url https://download.pytorch.org/whl/cu128 \
- && uv pip install --no-deps -e /workspace/RobotArena360 \
+ && uv pip install -e /workspace/RobotArena360 \
  && rm -rf /opt/uv-cache
 
 ENV PATH=/workspace/project/.venv/bin:$PATH
@@ -167,7 +179,10 @@ Assets are not baked into either image: they are 4.1 GB and versioned separately
   container and the host's `/usr/share/vulkan/icd.d/nvidia_icd.json`.
 - **`python: No such file or directory` when activating the venv**: the venv's interpreter
   lives outside the bound paths (see section 2). Bind `~/.local/share/uv` via `EXTRA_BINDS`
-  or recreate the venv with `UV_PYTHON_INSTALL_DIR` inside `EDEN_ROOT`.
+  or recreate the venv with `UV_PYTHON_INSTALL_DIR` inside `RA360_ROOT`.
+- **`PermissionError: Cannot download assets into ...`**: `EDEN_ASSETS_DIR` points at a
+  directory the job cannot write; point it at one it can (the wrapper's default is
+  `<repo>/.cache/eden_assets`).
 - **Traceback paths under `site-packages/robotarena360/`**: a non-editable install shadows
   the checkout; reinstall with `-e`.
 - **Recording segfault in the video encoder thread**: the evaluator already forces the

@@ -15,10 +15,12 @@ dependencies = [
   "matplotlib",
   "pillow",
   # The simulator stack (Eden, and through it Genesis, PyTorch, Nyx) is installed
-  # separately from the RobotArena360 branch of Eden; see README "Install". It is not
-  # declared here because Eden pins git dependencies and uv resolver overrides that
-  # should be installed from its own checkout.
+  # separately from the Eden submodule; see README "Install". It is not declared here
+  # because Eden pins a Genesis commit through uv sources and resolver overrides that
+  # only apply when it is installed from its own checkout.
   "pyyaml",
+  # The evaluator bakes the scene scale into a copy of the splat PLY for Nyx (scaled_splat_ply).
+  "plyfile",
   "trimesh",
   "shapely",
   "opencv-python",
@@ -26,13 +28,12 @@ dependencies = [
   "msgpack",
   "pyzmq",
   "huggingface_hub",
-  # Client-side requirements of the Eden policy adapters the evaluator imports
-  # (pi, open_pi_zero, molmoact2, rldx_1, galaxea) that Eden's own pyproject does not
-  # declare: msgpack/json wire encodings and the openpi websocket client.
+  # Client-side wire encodings of the Eden policy adapters (Eden's `policy-client` extra,
+  # which its `all` extra does not include). No openpi-client: Eden ports the image tools
+  # the evaluator used from it, and its numpy<2 pin would downgrade Eden's numpy.
   "json-numpy",
   "msgpack-numpy",
   "websockets",
-  "openpi-client @ git+https://github.com/Physical-Intelligence/openpi.git#subdirectory=packages/openpi-client",
 ]
 
 [project.optional-dependencies]

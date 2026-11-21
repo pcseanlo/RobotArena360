@@ -20,6 +20,9 @@ wandb/
 RobotArena360_assets
 RobotArena360_assets/
 
+# uv-managed CPython for the container venv (UV_PYTHON_INSTALL_DIR, docs/CONTAINERS.md)
+.uv-python/
+
 # Machine-local configuration (copy configs/local.yaml.example)
 configs/local.yaml
 robotarena360/configs/local.yaml

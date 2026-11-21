@@ -1,0 +1,4 @@
+[submodule "Eden"]
+	path = Eden
+	url = git@github.com:pcseanlo/Eden.git
+	branch = main

@@ -12,11 +12,17 @@ Rigid meshes (robot, objects, the operation-surface receiver) are path traced by
 field, and a second, gsplat-based render of the same splat supplies the clean background the
 shadow compositor pastes the receiver region from.
 
-The `gs-nyx` version is pinned in Eden's `pyproject.toml` (`gs-nyx==0.1.3`,
-`gs-nyx-plugin==0.1.5`). Renderer releases change mesh shading: 0.1.4 renders the same scene
-with markedly stronger camera-facing highlights on glossy and light objects, which shifts the
-foreground look away from the reference run. Keep the pin unless the reference videos are
-re-baselined.
+Eden's `nyx` extra sets the renderer versions: `gs-nyx>=0.1.6` and `gs-nyx-plugin>=0.1.10`
+(validated with 0.1.9 / 0.1.10). The reference run was rendered with `gs-nyx==0.1.3` /
+`gs-nyx-plugin==0.1.5`, which current Eden no longer accepts. Renderer releases change mesh
+shading (0.1.4 already rendered glossy and light objects with markedly stronger camera-facing
+highlights), so videos rendered now differ in look from the reference run.
+
+Eden's Nyx env places the splat at its final world position and ignores `PCDOptions.scale`, so
+the evaluator bakes each scene's scale into a copy of the splat PLY (positions times the scale,
+log-scales plus its log). The copies are cached by source path, size, mtime and scale, about
+200 MB per scene, under `--cache-dir`/`scaled_splats` when that flag is given and otherwise
+under `$XDG_CACHE_HOME/robotarena360/scaled_splats` (default `~/.cache`), shared across runs.
 
 ## Visual profile (`render.visual_profile`)
 
@@ -25,7 +31,7 @@ re-baselined.
 
 | Key | photoreal (benchmark) | Meaning |
 |---|---|---|
-| `key_light_type`, `point_intensity`, `point_z_offset`, `point_shadow` | point, 24, 4.75 m, true | One point light above the scene collider; the only light source |
+| `key_light_type`, `point_intensity`, `point_z_offset`, `point_shadow` | point, 24, 4.75 m, true | One point light above the scene collider; the only light source. `area` is refused: no `gs-nyx-plugin` release supports area lights |
 | `env_brightness` | 0.60 | Constant gray environment dome used as ambient fill |
 | `spp`, `denoise`, `tone_mapper` | 64, true, Neutral | Path-tracer samples, denoiser, output tone mapping |
 | `texture_brightness`, `texture_saturation`, `texture_gamma` | 1.20, 1.00, 2.00 | Corrections applied to object textures (cached under `<run>/.cache/<scene>/nyx_gltf_texture_cache`) |
@@ -64,13 +70,15 @@ contain the composited frames the policy sees.
 | `arm_gain_profile` | `stock` | Franka joint gains; `pi-sysid` / `non-pi-sysid` / `shared-sysid-v2` are identified sets |
 | `arm_action_delay_steps` | 2 | 40 ms receiver FIFO at 50 Hz |
 | `droid_reset_profile` | `generic-home` | Initial arm pose; `recorded` replays the episode's logged joints |
-| `use_weld`, `weld_gripper_threshold` | true, 0.5 | Weld a grasped object to the gripper above this closedness |
+| `use_weld`, `weld_gripper_threshold` | true, 0.5 | Weld a grasped object while the env's gripper term has decided "closed" (each policy's own rule); the threshold applies only to continuous-closedness gripper modes |
 | `noslip_iterations` | 5 | Extra solver iterations against tangential slip |
 | `gripper_collision_profile` | `high-fidelity-eef` | Which gripper geoms collide |
+| `gripper_mount_yaw_deg` | 45 | Robotiq weld yaw about the arm's `attachment` z axis: the real DROID rig sits one 45-degree bolt position from Eden's stock weld. The wrist camera turns with it (`render.wrist_mount_yaw_deg: null`). |
 | `object_collision_profile` | `detailed` | Convex decomposition of reconstructed objects (`auto`, `legacy` for A/B) |
 | `object_mass_floor`, `object_material_mode` | 0.03 kg, `auto` | Mass floor and per-object material lookup |
 | `object_support_clearance` | 0.5 mm | Resting gap above the table |
 | `init_collision.*` | see file | Clearance and footprint margin used to escape background penetration at placement |
+| `object_settle.*` | on, `upright`, hold 20, 150 steps, hold until rest | At every reset, hold each object at its refined XY and orientation while it descends to rest, then release it for free physics (`physics/object_settle.py`). The GPT6 layout in `transformations.json` was validated this way; without it objects fall from their load height during the warmup and some tip over. |
 | `collision_crop.*` | see file | Cylinder crop of the background collider around the workspace |
 | `operation_surface.*` | see file | Thickness, contact profile and physics mode of the table collider |
 
@@ -84,6 +92,9 @@ Stability notes that still apply to this evaluator:
   already stiffens only the pad geoms, and stiffening whole objects ejects light meshes.
 - `--physics-diagnostic-steps 1250` runs a passive five-second settle and writes a JSON
   summary; post-warmup translation and rotation p95 should stay below 0.5 mm and 0.5 deg.
+- Every episode log prints one `[object settle]` line per object after the reset settle:
+  drift and tilt from the refined pose, and the tilt gained after release. `UNSTABLE` marks an
+  object that moved more than 1 cm, tilted more than 5 deg, or was still moving.
 
 ## Recording
 

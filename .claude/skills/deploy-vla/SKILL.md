@@ -22,7 +22,8 @@ server code, used to fill the fact sheet.
 Repo roots (adjust if the checkout differs):
 
 - RobotArena360: the directory containing this skill's `.claude/` (call it `$RA`).
-- Eden: `$RA/../Eden` (branch `robotarena360`, venv at `$RA/../Eden/.venv`).
+- Eden: the submodule `$RA/Eden` (`pcseanlo/Eden` `main`, the RobotArena360 fork: public Eden + local
+  fixes; venv at `$RA/Eden/.venv`). New adapters are committed on the fork's `main`.
 
 Follow the steps below **in order**. Do not skip steps. Where a fact is ambiguous, ask the user
 instead of guessing — a wrong gripper convention or control rate produces a run that silently
@@ -34,7 +35,7 @@ scores zero.
 
 1. Derive `<policy_name>` and `<PolicyName>` (CamelCase class name, e.g. `mypolicy` → `MyPolicy`).
 2. Check whether either half already exists:
-   - `ls $RA/../Eden/eden/extensions/policies/<policy_name>/`
+   - `ls $RA/Eden/eden/extensions/policies/<policy_name>/`
    - `grep -n "<policy_name>" $RA/robotarena360/evaluator.py $RA/robotarena360/config.py`
    - `ls $RA/robotarena360/configs/policies/<policy_name>.yaml`
 3. Tell the user which half will be created and which will be extended, then proceed.
@@ -43,8 +44,8 @@ scores zero.
 
 ## Step 2: Fill the fact sheet
 
-Read `$RA/../Eden/docs/extending_policies.md` (sections "PolicyBase API", "Adding a VLA Policy" and
-"Alternative: HTTP policy server") before answering these. Then inspect the policy repo/server.
+Read `$RA/Eden/docs/guides/extending-policies.md` and `$RA/Eden/docs/guides/remote-policies.md`
+before answering these. Then inspect the policy repo/server.
 
 ### 2.1 Transport and serialization
 
@@ -54,7 +55,7 @@ Read `$RA/../Eden/docs/extending_policies.md` (sections "PolicyBase API", "Addin
 **Questions:**
 - WebSocket + msgpack (openpi style)? → Template **WS** (copy `cosmos3`).
 - HTTP + JSON / json_numpy? → Template **HTTP** (copy `molmoact2`; uses Eden's `ClientMixin`).
-- ZMQ (REQ/REP, msgpack)? → Template **ZMQ** (copy `gr00t` / `rldx_1`).
+- ZMQ (REQ/REP, msgpack)? → Template **ZMQ** (copy `gr00t`).
 - Anything else → stop and ask; do not invent a transport.
 
 ### 2.2 Observation schema
@@ -105,7 +106,7 @@ Read `$RA/../Eden/docs/extending_policies.md` (sections "PolicyBase API", "Addin
 
 ## Step 3: Wire the Eden adapter
 
-Target: `$RA/../Eden/eden/extensions/policies/<policy_name>/{__init__.py,policy.py}`.
+Target: `$RA/Eden/eden/extensions/policies/<policy_name>/{__init__.py,policy.py}`.
 Reference implementation to read in full before writing: `eden/extensions/policies/cosmos3/policy.py`.
 
 Rules that apply to every template:
@@ -125,6 +126,11 @@ Rules that apply to every template:
   registry, not Eden's CLI registry.
 
 ### Template WS (WebSocket + msgpack, copy of cosmos3)
+
+This template predates Eden's policy-client refactor (eden#1244: `ClientMixin` /
+`SetupClientMixin`, transports, adapters bound to the env, gripper decisions in the env's
+`GripperDecisionController`). Its imports and adapter arguments no longer match the target Eden;
+model a new client on the current `cosmos3/policy.py` or `galaxeavla/` there instead.
 
 ```python
 """<PolicyName> client policy for RobotArena360 (WebSocket, msgpack-numpy).
@@ -256,7 +262,7 @@ Use `class <PolicyName>(ClientMixin, PolicyBase, ConfigurableMixin[ClientOptions
 `act_endpoint`, `reset_endpoint`, `set_task_endpoint`, `request_timeout`, implement
 `pack_observations` / `unpack_actions`; `ClientMixin.step()` handles batching and the action queue.
 
-### Template ZMQ (copy of gr00t / rldx_1)
+### Template ZMQ (copy of gr00t)
 
 Copy the socket handling from `eden/extensions/policies/gr00t/policy.py`; keep `zmq` imports lazy.
 
@@ -267,7 +273,8 @@ Copy the socket handling from `eden/extensions/policies/gr00t/policy.py`; keep `
 - [ ] `<PolicyName>.action_options(...)` keys == keys returned by `step()`.
 - [ ] Image groups use `concatenate_terms=False`.
 - [ ] Gripper convention documented in `unpack_actions` docstring and verified against the server.
-- [ ] `cd $RA/../Eden && python -m pytest tests/test_policy_checkpoint_override.py tests/test_onnx_lazy_import.py -q`
+- [ ] `cd $RA/Eden && .venv/bin/python -m pytest tests/extensions/policies/<policy_name> -q` (add the
+      adapter's tests next to the existing ones, e.g. `tests/extensions/policies/gr00t/`)
 
 ---
 
@@ -347,16 +354,15 @@ Run in this order; stop and fix at the first failure.
 
 ```bash
 # 1. Eden adapter imports and lazy-import hygiene
-cd $RA/../Eden && .venv/bin/python -c "import eden.extensions.policies.<policy_name>.policy as m; print(m.<PolicyName>)"
+cd $RA/Eden && .venv/bin/python -c "import eden.extensions.policies.<policy_name>.policy as m; print(m.<PolicyName>)"
 
 # 2. Config -> argv (no GPU, no server)
-cd $RA && ../Eden/.venv/bin/python -m pytest tests/test_config_reference.py -q
+cd $RA && Eden/.venv/bin/python -m pytest tests/test_config_reference.py -q
 ra360 show-config --policy <policy_name>
 ra360 run --policy <policy_name> --dry-run          # argv must contain --model <policy_name>
 
 # 3. Evaluator module still imports under the sim stubs
-../Eden/.venv/bin/python -m pytest tests/test_world_lab_evaluate_placement.py -q
-#    (two pre-existing failures, cloak_wrist_profile and sim_stats_contact_summary, are unrelated)
+Eden/.venv/bin/python -m pytest tests/test_world_lab_evaluate_placement.py -q
 
 # 4. Live smoke test against the running server (needs GPU node + assets)
 ra360 run --policy <policy_name> --scenes droid2 --episodes 1 --host <server-node> --port <port>
@@ -382,12 +388,16 @@ of the expected length, the gripper closes when the server says close (watch the
 
 ## Reference: critical conventions
 
-- **Gripper:** Eden `> 0 = CLOSE`. Adapters take a closedness scalar; if the server emits openness,
-  invert once, in `unpack_actions`, and say so in the docstring.
+- **Gripper:** clients forward the server's raw gripper scalar and the env's gripper term
+  (`GripperDecisionController`, built by the policy's `action_options`) decides open/close with
+  its input convention (`closedness` / `openness` / `sign`), threshold or hysteresis. Settings the
+  policy is configured with must also reach `build_action_obs_options`, or the policy's
+  `check_env_gripper_term` refuses the env. The weld follows the same decision.
 - **Cameras:** exterior is `camera`, wrist is `wrist_camera`; a mirrored second exterior is
   `camera_2` created in the evaluator when a `<policy>_exterior2` style flag asks for it.
 - **Timing:** Franka plant `sim_dt=0.004`, `decimation=5` (50 Hz) via `FRANKA_50HZ_POLICY_MODELS`;
-  the policy query period is `policy_action_period_s` (default 0.064 s ≈ 15 Hz).
+  the policy steps on a separate clock every `policy_action_period_s` (1/15 s for the DROID
+  clients pi, GalaxeaVLA and GR00T, 0.1 s for RLDX, otherwise 0.064 s).
 - **Config root:** `splat_options` is a root field of `EdenNyxSplatConfig` / `EdenSplatRLConfig`,
   never under `scene_options`.
 - **Install:** RobotArena360 must be installed editable into Eden's venv; a traceback path under
@@ -397,15 +407,15 @@ of the expected length, the gripper closes when the server says close (watch the
 
 | Task | File |
 |---|---|
-| WebSocket adapter, concat views, chunked joint actions | `$RA/../Eden/eden/extensions/policies/cosmos3/policy.py` |
-| Profiles + temporal ensembling | `$RA/../Eden/eden/extensions/policies/pi/policy.py`, `pi/setups.py` |
-| HTTP `ClientMixin` adapter | `$RA/../Eden/eden/extensions/policies/molmoact2/policy.py` |
-| ZMQ adapter | `$RA/../Eden/eden/extensions/policies/gr00t/policy.py` |
-| Joint / EE adapters | `$RA/../Eden/eden/extensions/policies/pi/adapters.py` |
-| Keepalive-aware WebSocket client | `$RA/../Eden/eden/extensions/policies/openpi_ws.py` |
+| WebSocket adapter, concat views, chunked joint actions | `$RA/Eden/eden/extensions/policies/cosmos3/policy.py` |
+| Profiles + temporal ensembling | `$RA/Eden/eden/extensions/policies/pi/policy.py`, `pi/setups.py` |
+| HTTP `ClientMixin` adapter | `$RA/Eden/eden/extensions/policies/molmoact2/policy.py` |
+| ZMQ adapter | `$RA/Eden/eden/extensions/policies/gr00t/policy.py` |
+| Joint / EE adapters, DROID gripper term | `$RA/Eden/eden/extensions/policies/adapters.py` |
+| Transports and serializers (WebSocket, ZMQ, HTTP) | `$RA/Eden/eden/utils/policy_client/` |
 | Evaluator wiring for a full policy | `$RA/robotarena360/evaluator.py` (search `cosmos3`) |
 | Policy YAML | `$RA/robotarena360/configs/policies/cosmos3.yaml` |
-| Policy design doc | `$RA/../Eden/docs/extending_policies.md` |
+| Policy design doc | `$RA/Eden/docs/guides/extending-policies.md` |
 
 ## Checklist: before declaring success
 

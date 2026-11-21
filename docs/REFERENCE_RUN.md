@@ -7,7 +7,8 @@
 -> `nyx_visual_profiles.sh` -> the evaluator). The table below is the effective parameter
 set after argparse last-wins resolution of the flags that chain emitted more than once.
 `tests/test_config_reference.py` asserts that the default config regenerates this command
-line for `gr00t`.
+line for `gr00t`, except for the flags the evaluator has since retired (see
+[Changes since the reference run](#changes-since-the-reference-run)).
 
 Variants in the same run family: `gr00t-stock`, `molmoact2-stock`, `galaxea-stock`,
 `pi05-stock`, `pi0_fast-stock` (stock arm gains) and `pi05-pi-kpkd`, `pi0_fast-pi-kpkd`
@@ -75,7 +76,7 @@ was stale. The values above are what reached the evaluator.
 
 | Policy | Port | Policy flags |
 |---|---|---|
-| gr00t | 5556 | `--gr00t-gripper-mode stabilized-chunk --gr00t-gripper-open-threshold 0.5 --gr00t-gripper-close-threshold 0.5 --gr00t-gripper-hold-steps 0` |
+| gr00t | 5556 | `--gr00t-gripper-mode stabilized-chunk --gr00t-gripper-open-threshold 0.5 --gr00t-gripper-close-threshold 0.5 --gr00t-gripper-hold-steps 0` (retired, see below) |
 | molmoact2 | 8010 | `--molmoact2-continuous-gripper` |
 | galaxea | 8040 | `--galaxea-gripper-mode continuous-snap --galaxea-gripper-snap-threshold 0.8 --galaxea-debug --robot franka` |
 | pi05 / pi0_fast | 8020 / 8030 | `--pi-droid-profile official_droid_jointpos` / `pi0_fast_droid_jointpos` |
@@ -117,3 +118,52 @@ Scored with `robotarena360.scoring` on the `gr00t-stock` cell of this run (206 e
   equal the evaluator defaults the reference run used.
 * Nyx texture and robot-material caches are written under `<rec_dir>/.cache/<scene>`
   rather than next to the alignment results, so the downloaded assets stay read-only.
+
+## Changes since the reference run
+
+Since 2026-11-19 Eden is the public release (submodule `Eden/`, see
+[UPSTREAM_SYNC.md](UPSTREAM_SYNC.md)), on Genesis 1.4.7 with `gs-nyx` 0.1.9: contact and solver
+behaviour can differ again from the `b50eb288` stack below, so compare against a run made on the
+same Eden. The robot is unchanged: the DROID arm is the same hand-less Panda model as before.
+MolmoAct2 and Cosmos3 now execute one action per 1/15 s (DROID's control rate, which Eden's clients
+require) instead of the legacy 64 ms. Since 2026-11-20 (Eden #21) the gripper collision profile takes effect: the
+default `high-fidelity-eef` masks the two Robotiq couplers, which collided in every earlier run, this
+reference run included (Eden's mask was inert on Genesis >= 1.4). Also since 2026-11-20, every reset
+settles the objects at the GPT6 layout-refiner poses the release assets carry (`physics.object_settle`,
+as the GPT6 layout run did); the reference run predates those poses and dropped its objects during
+the warmup. The same day fixed the objects' initial orientation: on Genesis 1.4 the evaluator had
+rotated every object by its inertial alignment (up to 12 deg of tilt) before capturing the reset
+state, so every run since the 2026-10-29 sync started from those rotated poses
+([UPSTREAM_SYNC.md](UPSTREAM_SYNC.md#release-only-changes-to-preserve)). The Robotiq and the wrist
+camera are now mounted at +45 deg yaw (`physics.gripper_mount_yaw_deg`), as on the real rig and in the
+GPT6 layout run; the reference run used Eden's stock weld.
+
+Before that, the evaluator ran on Eden's `robotarena360` branch with Eden `main` merged in (commit
+`b50eb288`), and adopted that Eden's policy and renderer implementations. The reference run's
+scores are the record for the old stack; they are not expected to reproduce, and the run has
+to be re-baselined on the new one.
+
+* **Simulator and renderer.** Genesis moves from 1.4.4 to `ef568ba4` (1.4.5: contact and MPR
+  changes) and the Nyx renderer from `gs-nyx` 0.1.3 / `gs-nyx-plugin` 0.1.5 to >= 0.1.6 /
+  >= 0.1.10, which shades meshes differently. The splat background's scene scale is baked into
+  a cached PLY because the Nyx env no longer applies `PCDOptions.scale`; placement is unchanged.
+* **Gripper decisions live in the env.** Every client forwards the server's raw gripper value
+  and Eden's gripper term decides open/close with each policy's settings (GalaxeaVLA
+  `continuous-snap`, MolmoAct2 continuous closedness, RLDX hysteresis); the configured values
+  are those of the reference run. The weld now follows that decision
+  (`WeldFromGripperDecision`) instead of thresholding the raw command.
+* **GR00T.** The `--gr00t-gripper-*` flags are retired: Eden's OXE-DROID setup applies NVIDIA's
+  per-action `> 0.5` rule (`main_gr00t.py`) in place of the reference run's
+  `stabilized-chunk` latch. It executes 15 of each chunk's actions (was 8) at 15 Hz (was
+  64 ms), reads the end-effector pose in DROID's flange frame (tool-frame yaw -135 deg, was
+  +90 deg), and requires the wrist camera.
+* **pi (pi05, pi05_vel, pi0_fast).** Eden fixes the DROID action contract as the real robot
+  runs it: one action per 1/15 s (was 64 ms), arm rows clipped to [-1, 1] and, for the
+  velocity checkpoint (`pi05_vel`, not part of this run), a unit joint velocity worth 0.2 rad
+  per step (3 rad/s; the evaluator previously commanded 1 rad/s). `pi_droid.action_scale` and
+  `--pi-droid-velocity-clip` are gone.
+  The 50 Hz plant and its separate policy clock are kept: `PolicyClockPiPolicy` lets Eden's
+  DROID setups check the evaluator's 1/15 s policy clock instead of `env.dt`.
+* **Episode reset.** A failing `reset_server()` now stops the run instead of starting the
+  episode from the previous one's server state.
+

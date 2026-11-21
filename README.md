@@ -5,48 +5,54 @@ twins of real [DROID](https://droid-dataset.github.io/) tabletop scenes. Each sc
 reconstructed background splat plus collision mesh, aligned to the real Franka base frame,
 with the manipulated objects as separate rigid bodies, the original exterior and wrist camera
 calibration, and the original language instruction. Policies run unchanged behind their own
-servers; the simulator ([Eden](https://github.com/Kashu7100/Eden) on Genesis, rendered with
+servers; the simulator ([Eden](https://github.com/pcseanlo/Eden) on Genesis, rendered with
 the Nyx path tracer) feeds them the same observations they would receive on the robot.
 
 21 scenes, one command per policy, one YAML that pins every simulation parameter.
 
 ## Install
 
-Python 3.11+ with CUDA. Two repositories: the simulator (Eden, branch `robotarena360`, which
-carries the DROID policy adapters and placement terms) and this package, installed into the
-same environment.
+Python 3.12 with CUDA (Eden needs >= 3.12; the pinned `gs-nyx` 0.1.9 ships wheels up to 3.12). The simulator, Eden (on Genesis, rendered by Nyx), is a git
+submodule of this repository: `Eden/` tracks `main` of
+[pcseanlo/Eden](https://github.com/pcseanlo/Eden), the RobotArena360 fork of
+[public Eden](https://github.com/embodied-ai-nexus/Eden), kept in sync with it (Eden 0.1.1 on
+Genesis 1.4.7). Eden caps `gs-nyx` below 0.1.10, which the current `gs-nyx-plugin` cannot load.
+RobotArena360 is installed into Eden's environment.
 
 ```bash
-# 1. Eden, RobotArena360 branch (brings Genesis, PyTorch and the Nyx renderer)
-git clone -b robotarena360 git@github.com:Kashu7100/Eden.git
+# 1. this repository and the Eden submodule
+git clone --recurse-submodules git@github.com:pcseanlo/RobotArena360.git
+cd RobotArena360                     # (existing clone: git submodule update --init)
+
+# 2. Eden's venv (brings Genesis, PyTorch and the Nyx renderer)
 cd Eden
-uv sync --python 3.11 --extra nyx --extra all
+uv sync --python 3.12 --extra nyx --extra all
 source .venv/bin/activate
 cd ..
-#    (or: pip install -e "./Eden[nyx,all]")
 
-# 2. pin PyTorch to the CUDA 128 build the benchmark was validated with
+# 3. pin PyTorch to the CUDA 128 build the benchmark was validated with
 uv pip install \
   torch==2.11.0 \
   torchvision==0.26.0 \
   torchaudio==2.11.0 \
   --index-url https://download.pytorch.org/whl/cu128
 
-# 3. this package
-git clone git@github.com:pcseanlo/RobotArena360.git
-uv pip install -e ./RobotArena360
+# 4. this package, editable
+uv pip install -e .
+
+# 5. where Eden downloads robot and object assets (default ~/.cache/eden/assets)
+export EDEN_ASSETS_DIR=$PWD/.cache/eden_assets
 ```
 
 The torch pin comes after `uv sync`, which resolves Eden's own `torch>=2.9.2` range against
-PyPI; step 2 swaps in the cu128 wheel without touching anything else.
+PyPI; step 3 swaps in the cu128 wheel without touching anything else.
 
-Step 3 also installs the wire-format clients the policy adapters need (`json-numpy`,
-`msgpack-numpy`, `websockets`, and `openpi-client` from the openpi repository); they are
-imported by the evaluator even for policies you do not run.
+Step 4 also installs the wire-format clients the policy adapters need (`json-numpy`,
+`msgpack-numpy`, `websockets`), which Eden's `all` extra does not include.
 
 The lab runs everything inside an Apptainer container built from the published
-`bungeeee/ubuntu22.04-cuda-uv` image, with steps 1 to 3 executed inside it so the venv lives
-in the bound Eden checkout. Building the SIF, creating the venv in it, the Docker variant and
+`bungeeee/ubuntu22.04-cuda-uv` image, with steps 2 to 4 executed inside it so the venv lives
+in the Eden submodule. Building the SIF, creating the venv in it, the Docker variant and
 the cluster wrapper are documented in [docs/CONTAINERS.md](docs/CONTAINERS.md).
 
 ## Assets
@@ -171,7 +177,7 @@ ra360 show-config --policy molmoact2
 ## Cluster
 
 ```bash
-export EDEN_CONTAINER=/path/to/eden.sif EDEN_ROOT=/path/to/Eden
+export EDEN_CONTAINER=/path/to/eden.sif     # EDEN_ROOT defaults to the Eden submodule
 sbatch scripts/slurm/submit_benchmark.sbatch gr00t --host <server-node>
 ```
 

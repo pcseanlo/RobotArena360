@@ -18,15 +18,6 @@ the Nyx path tracer) feeds them the same observations they would receive on the 
 21 scenes, 8 supported DROID policies, one command per policy, and one YAML file that pins
 every simulation parameter.
 
-```
-policy server (its own repo, env, GPU)  <── websocket / zmq ──>  ra360 run  ──>  results/<run>/<policy>/
-                                                                  │                 episode videos, sim stats,
-                                                                  │                 per-episode score,
-                                                                  └─ one simulator  episodes.csv, summary.json,
-                                                                     process per    leaderboard.md
-                                                                     scene
-```
-
 **Contents:**
 [Requirements](#requirements) ·
 [Install](#install) ·

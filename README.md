@@ -1,13 +1,12 @@
 # RobotArena360
 
 [Project page](https://robotarena360.github.io/) ·
-[Paper (arXiv:2612.15479)](https://arxiv.org/abs/2612.15479) ·
-[PDF](https://robotarena360.github.io/static/pdfs/RobotArena360.pdf) ·
+[Paper](https://arxiv.org/abs/2612.15479) ·
 [Leaderboard](https://robotarena360.github.io/leaderboard/)
 
-Code for *RobotArena∞ 360: Open-World Robot Evaluation with Simulation-Native Agentic Scoring*.
+Benchmark Environment for *RobotArena∞ 360: Open-World Robot Evaluation with Simulation-Native Agentic Scoring*.
 
-Evaluate vision-language-action (VLA) policies inside interactable Gaussian-splat digital
+Evaluate robot policies inside interactable Gaussian-splat digital
 twins of real [DROID](https://droid-dataset.github.io/) tabletop scenes. Each scene is a
 reconstructed background splat plus collision mesh, aligned to the real Franka base frame,
 with the manipulated objects as separate rigid bodies, the original exterior and wrist camera

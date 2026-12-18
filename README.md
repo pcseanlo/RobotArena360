@@ -1,8 +1,17 @@
-# RobotArena360
+<h1 align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner_dark.png">
+  <img alt="RobotArena∞ 360" src="docs/images/banner_light.png" width="100%">
+</picture>
+</h1>
 
-[Project page](https://robotarena360.github.io/) ·
-[Paper](https://arxiv.org/abs/2612.15479) ·
-[Leaderboard](https://robotarena360.github.io/leaderboard/)
+<div align="center">
+
+[![Project page](https://img.shields.io/badge/Project-Page-0f766e.svg)](https://robotarena360.github.io/)
+[![Paper](https://img.shields.io/badge/arXiv-2612.15479-b31b1b.svg)](https://arxiv.org/abs/2612.15479)
+[![Leaderboard](https://img.shields.io/badge/Leaderboard-online-1c1a17.svg)](https://robotarena360.github.io/leaderboard/)
+
+</div>
 
 Benchmark Environment for *RobotArena∞ 360: Open-World Robot Evaluation with Simulation-Native Agentic Scoring*.
 
@@ -14,8 +23,13 @@ calibration, and the original language instruction. Policies run unchanged behin
 servers; the simulator ([Eden](https://github.com/pcseanlo/Eden) on Genesis, rendered with
 the Nyx path tracer) feeds them the same observations they would receive on the robot.
 
-21 scenes, 8 supported DROID policies, one command per policy, and one YAML file that pins
+20 scenes, 7 supported DROID policies, one command per policy, and one YAML file that pins
 every simulation parameter.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview_dark.png">
+  <img alt="How ra360 run works: policy server, simulator, results" src="docs/images/overview_light.png">
+</picture>
 
 **Contents:**
 [Requirements](#requirements) ·
@@ -192,17 +206,20 @@ server's command is in [docs/POLICY_SERVERS.md](docs/POLICY_SERVERS.md).
 | `molmoact2` | MolmoAct2 DROID | MolmoAct2 | 8010 |
 | `galaxea` | Galaxea G0.5 DROID, discrete action head | GalaxeaVLA | 8040 |
 | `cosmos3` | Cosmos3-Nano-Policy-DROID; uses the wrist view and two exterior views (the second one mirrored) | cosmos-framework | 8050 |
-| `rldx` | RLDX-1 multi-task DROID | [RLDX-1](https://github.com/RLWRLD/RLDX-1) | 5557 |
 
-The policy adapters live in Eden (`Eden/eden/extensions/policies/`). The `rldx` adapter is
-not in public Eden, so `--policy rldx` is refused unless your Eden checkout carries it.
-Every other policy runs on the submodule as shipped.
+The policy adapters live in Eden (`Eden/eden/extensions/policies/`). Every policy above runs
+on the submodule as shipped.
 
 ## Benchmark scenes
 
-The 21 scenes in `configs/scenes/droid_benchmark.yaml`. Each one keeps the instruction of the
+The 20 scenes in `configs/scenes/droid_benchmark.yaml`. Each one keeps the instruction of the
 original DROID episode. The task type is the rubric archetype that scores it (see
 [Success and scoring](#success-and-scoring)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/scenes_dark.png">
+  <img alt="The 20 benchmark scenes, grouped by task type" src="docs/images/scenes_light.png">
+</picture>
 
 | Scene | Instruction | Task type |
 |---|---|---|
@@ -219,7 +236,6 @@ original DROID episode. The task type is the rubric archetype that scores it (se
 | droid45 | Move the blue towel slightly to the right on the mat | relocate (deformable) |
 | droid108 | stack two cups on each other | stack |
 | droid69 | stack cup on bowl | stack |
-| droid138 | put yellow block into blue cup | place_in |
 | droid1034 | Move the green brick into the bowl | place_in |
 | droid1142 | pour circular tokens into a bowl | pour |
 | droid291 | put yellow duck in pot | place_in |
@@ -230,8 +246,6 @@ original DROID episode. The task type is the rubric archetype that scores it (se
 
 Some notes on the scene list:
 
-- **droid26** ("Put the marker in the cup") is in the asset release but deliberately excluded
-  from the benchmark.
 - **Object identity:** each scene's task spec (`robotarena360/task_specs/<scene>.py`) records
   which object the instruction refers to, with notes on ambiguous labels.
 - **More scenes:** `ra360 list-scenes` lists every scene in your asset folder, including any
@@ -240,7 +254,7 @@ Some notes on the scene list:
 ## Running the benchmark
 
 ```bash
-ra360 run --policy gr00t                                  # all 21 scenes x 4 episodes (the benchmark)
+ra360 run --policy gr00t                                  # all 20 scenes x 4 episodes (the benchmark)
 ra360 run --policy pi05 --host gpu-node-12 --port 8020    # server on another node
 ra360 run --policy gr00t --scenes droid2 droid7 --episodes 2
 ra360 run --policy gr00t --run-name my-ablation --set physics.arm_gain_profile=pi-sysid
@@ -255,7 +269,7 @@ For each scene, the runner:
 
 At the end it prints the leaderboard.
 
-**Planning a full run:** a full run is 84 episodes per policy. At 10 to 55 minutes per
+**Planning a full run:** a full run is 80 episodes per policy. At 10 to 55 minutes per
 episode, a single process takes one to several days. Split it across machines or jobs by
 scene, using the same `--run-name`. Each scene's episodes get their own folder, and the
 scorer simply collects every episode it finds. Once all parts finish, write the final
@@ -289,11 +303,16 @@ It fixes:
 | | Benchmark setting |
 |---|---|
 | Robot | Hand-less Franka Panda (the arm DROID policies were trained on) with a Robotiq 2F-85, mounted at +45° yaw as on the real DROID rig; DROID exterior camera from the original episode's calibration, plus the wrist camera |
-| Control | Policy acts every 1/15 s (DROID's 15 Hz; RLDX-1 every 1/10 s); 50 Hz control plant (4 ms physics step, 4 substeps); 40 ms action delay; stock arm gains |
-| Episode | 1200 executed policy actions (80 s at 15 Hz), 4 episodes per scene, 21 scenes |
+| Control | Policy acts every 1/15 s (DROID's 15 Hz); 50 Hz control plant (4 ms physics step, 4 substeps); 40 ms action delay; stock arm gains |
+| Episode | 1200 executed policy actions (80 s at 15 Hz), 4 episodes per scene, 20 scenes |
 | Reset | Arm at the generic home pose; objects at the release's refined layout poses, held upright while they settle onto the table, then released into free physics (150 steps, before the first observation); policy server reset |
 | Rendering | Photoreal Nyx path tracing (64 spp, denoised), Gaussian-splat background, native-catcher shadows; one render per policy action |
 | Scoring | Per-scene task spec on the recorded trajectories (rubric `v2`) |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/protocol_dark.png">
+  <img alt="One episode: reset, settle, 1200-action rollout, score" src="docs/images/protocol_light.png">
+</picture>
 
 **Reporting results:**
 
@@ -355,6 +374,11 @@ The three numbers reported per episode:
   `pick_up`, `relocate`, `pour`, ...) are in `robotarena360/scoring/archetypes.py`.
 - **cleanliness** in [0, 1] is reported beside the score, never multiplied in.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/scoring_dark.png">
+  <img alt="Staged scoring on droid2 with a real pi0.5 trace" src="docs/images/scoring_light.png">
+</picture>
+
 The full data contract and semantics are in [docs/SCORING_SPEC.md](docs/SCORING_SPEC.md).
 The rubric is the lab's `manip-eureka-droid/v2` evalkit, vendored unchanged under
 `robotarena360/scoring/` and covered by a golden test against the original results.
@@ -411,6 +435,11 @@ configs/benchmark_default.yaml
   < --set section.key=value                         # repeatable
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/config_dark.png">
+  <img alt="Config layers, later wins; every YAML leaf is one evaluator flag" src="docs/images/config_light.png">
+</picture>
+
 Every YAML leaf maps to one evaluator flag. For example, `physics.arm_gain_profile` becomes
 `--arm-gain-profile`, `render.shadow.mode` becomes `--nyx-shadow-mode`, and `nyx.spp` becomes
 `--nyx-spp`. Any of the evaluator's ~200 options can therefore be set from YAML without
@@ -455,7 +484,7 @@ is in [docs/REFERENCE_RUN.md](docs/REFERENCE_RUN.md).
 | `--policy`, `-p NAME` | Policy config (`configs/policies/NAME.yaml`) |
 | `--config`, `-c FILE` | YAML merged over the defaults |
 | `--set`, `-s KEY=VALUE` | Override one key; repeatable |
-| `--scenes S [S ...]` | Subset of scenes (default: the 21-scene list) |
+| `--scenes S [S ...]` | Subset of scenes (default: the 20-scene list) |
 | `--episodes N`, `--max-steps N` | Episodes per scene, executed policy actions per episode |
 | `--run-name NAME`, `--output-root DIR` | Output folder `DIR/NAME/<policy>/` |
 | `--host HOST`, `--port PORT` | Policy server address |
@@ -510,7 +539,7 @@ Logs go to `logs/ra360_<job-name>_<job-id>.{out,err}`. Image build and venv setu
 | `[assets] <scene>: missing [...]` | Run `bash scripts/download_assets.sh`, or point `--assets-root` / `local.yaml` at your copy. |
 | A traceback shows `site-packages/robotarena360/...` | A stale non-editable install shadows the source. Run `uv pip install --python Eden/.venv/bin/python --no-deps -e .` |
 | `Singleton already initialized` or a segfault on the second scene | Something ran two scenes in one process. Use `ra360 run`, which starts one process per scene. |
-| `--policy rldx` (or `molmoact`, `open_pi_zero`) is refused | That adapter is not in public Eden. It needs an Eden checkout that carries it. |
+| `--policy molmoact` (or `open_pi_zero`) is refused | That adapter is not in public Eden. It needs an Eden checkout that carries it. |
 | An Eden client refuses the env because `env.dt` is not 1/15 s | The model is not wired into the evaluator's 15 Hz policy clock. See the `deploy-vla` skill. |
 | The first scene takes 10+ minutes before the first action | Expected on a fresh machine: renderer and gsplat kernels compile and caches fill. |
 | Objects look wrong in the first frame | Check the `[object settle]` lines in the log: an object marked `UNSTABLE` rolled or tipped after release. |

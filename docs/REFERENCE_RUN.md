@@ -12,8 +12,9 @@ line for `gr00t`, except for the flags the evaluator has since retired (see
 
 Variants in the same run family: `gr00t-stock`, `molmoact2-stock`, `galaxea-stock`,
 `pi05-stock`, `pi0_fast-stock` (stock arm gains) and `pi05-pi-kpkd`, `pi0_fast-pi-kpkd`
-(`physics.arm_gain_profile: pi-sysid`). 21 scenes (`configs/scenes/droid_benchmark.yaml`),
-4 episodes per scene in the completing job.
+(`physics.arm_gain_profile: pi-sysid`). 21 scenes (the scene list at the time, which also held
+droid138; `configs/scenes/droid_benchmark.yaml` now lists the paper's 20), 4 episodes per scene in
+the completing job.
 
 ## Execution
 

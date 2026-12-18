@@ -242,6 +242,6 @@ def test_scenes_file_default_is_the_droid_benchmark_list(fake_assets, monkeypatc
     monkeypatch.setenv("ROBOTARENA360_ASSETS", fake_assets)
     cfg = ra_config.load_config(policy="gr00t")
     scenes = cfg["run"]["scenes"]
-    assert len(scenes) == 21
-    assert "droid26" not in scenes
+    assert len(scenes) == 20
+    assert "droid26" not in scenes and "droid138" not in scenes
     assert scenes[0] == "droid2" and scenes[-1] == "droid980"

@@ -1,5 +1,5 @@
-# RobotArena360 DROID benchmark: the 21 evaluation scenes.
-# droid26 ("Put the marker in the cup") is deliberately excluded from the benchmark.
+# RobotArena360 DROID benchmark: the 20 evaluation scenes of the paper.
+# droid26 and droid138 are in the asset release but deliberately excluded from the benchmark.
 scenes:
   - droid2
   - droid4
@@ -14,7 +14,6 @@ scenes:
   - droid45
   - droid108
   - droid69
-  - droid138
   - droid1034
   - droid1142
   - droid291

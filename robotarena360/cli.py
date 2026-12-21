@@ -320,7 +320,7 @@ def cmd_submit(args: argparse.Namespace) -> int:
         return 2
     assets_root = ra_paths.resolve_assets_root(args.assets_root)
     if args.verify:
-        report = ra_submission.verify_package(run_dir, assets_root)
+        report = ra_submission.verify_package(run_dir, assets_root, accepted=args.accepted)
         _print_report(report)
         return 1 if report.errors else 0
 
@@ -397,6 +397,8 @@ def build_parser() -> argparse.ArgumentParser:
     submit.add_argument("--dry-run", action="store_true", help="Check and package the run; upload nothing.")
     submit.add_argument("--verify", action="store_true",
                         help="Re-check a submission package somebody else built; upload nothing.")
+    submit.add_argument("--accepted", metavar="DIR", default=None,
+                        help="With --verify: folder of earlier packages to look for copied trajectories in.")
     submit.add_argument("--name", default=None, help="Policy name shown on the leaderboard.")
     submit.add_argument("--organization", default=None)
     submit.add_argument("--checkpoint", default=None, help="URL of the checkpoint, or 'closed'.")

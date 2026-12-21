@@ -129,13 +129,12 @@ def test_assets_root_resolution_order(tmp_path, monkeypatch):
 def test_local_yaml_is_merged_before_user_overrides(tmp_path, monkeypatch):
     from robotarena360 import config as ra_config
 
-    local = Path(ra_config.CONFIGS_DIR) / ra_config.LOCAL_CONFIG
-    assert not local.exists(), "test needs no real configs/local.yaml present"
+    # Not in the real configs folder, where any `ra360` started meanwhile would pick it up.
+    local = tmp_path / "local.yaml"
+    monkeypatch.delenv(ra_config.LOCAL_CONFIG_ENV, raising=False)
+    monkeypatch.setattr(ra_config, "LOCAL_CONFIG", str(local))
     local.write_text("assets:\n  root: /from/local\nrun:\n  output_root: /from/local/results\n")
-    try:
-        cfg = ra_config.load_config(policy="gr00t")
-        assert cfg["assets"]["root"] == "/from/local"
-        cfg = ra_config.load_config(policy="gr00t", overrides=["assets.root=/from/set"])
-        assert cfg["assets"]["root"] == "/from/set" and cfg["run"]["output_root"] == "/from/local/results"
-    finally:
-        local.unlink()
+    cfg = ra_config.load_config(policy="gr00t")
+    assert cfg["assets"]["root"] == "/from/local"
+    cfg = ra_config.load_config(policy="gr00t", overrides=["assets.root=/from/set"])
+    assert cfg["assets"]["root"] == "/from/set" and cfg["run"]["output_root"] == "/from/local/results"

@@ -1,0 +1,37 @@
+# What a leaderboard entry must have been made with. `ra360 submit` blocks a run that differs, because
+# scores are only comparable on the same simulator and scene files (docs/SUBMITTING.md).
+#
+# Changing anything below `version` makes earlier entries incomparable: raise the version and re-run them.
+version: v1
+
+# Commit of the Eden submodule. Files under eden/extensions/policies/ may differ (a new policy needs
+# its adapter there); such changes are published with the entry.
+eden_commit: eef7a5d1989963b0759bf36e4d5cd60ef13f3fda
+packages:
+  genesis-world: 1.4.7
+  gs-nyx: 0.1.9
+  gs-nyx-plugin: 0.1.10
+
+# provenance.scene_fingerprint of each scene in pcseanlo/RobotArena360_Assets at this revision.
+assets_revision: a00862e1b0dcb7883588eb010b28e75ada06feee
+scenes:
+  droid2: 39ce3b0acee1d2a5812fa646bd522845721575d2ae96826e84e44a5d4aaaeb58
+  droid4: c80e91f07f84186f77d8787763663c8e743a2c8d3d4833963efcbfe351916dca
+  droid7: 73dcdcbbb61607ccc4f8e90c21fff8b6ab40480d88976e904176e875c51c52d0
+  droid8: 2a85e28f3f2696d72ee6c15d8df0591e6a1f0f85e5a77709f4a41cbce69b1596
+  droid17: 3e99f5ffd814744a20011ad7dd221cd51fe092c807ea027c1388c4e0c52a06ce
+  droid37: 9dbc356a50f3749b4cfb737c5642f6108233dcb01e841727e04f35f1c37d83e8
+  droid34: 10a8ec68900c0d3ff5266533b1aa818d7d548c7df118c350900d7dea8d5451f0
+  droid35: a006d0ccfed28ce79e4f944bd28b5858d93cfc7d344b8519604094e01521a394
+  droid28: bc3a4ef36818d026aa1d9643a58e7bbc67a4041727a54002dc9b903e8a93e269
+  droid41: 6c1949ff5b1af9a1ff431fe0e8ccac7e9c9b29c46e8e6a82b642bf623728c3d5
+  droid45: 184a4cad3724a47ccaace5453150b6f58db9197773bb6b0e5a2dbfdb988b9977
+  droid108: b8996bb21738b50706e2eb0011587b47c6c58e46806c76a2ada1e44911118f90
+  droid69: 4eec41006f4d78ff03ed8a697aeebc7ad74b23ac670f51c805977bc4001dc577
+  droid1034: dd184738b7a6b066d418daad18aa5a4a7945dfee0095b87ecf6e347d74e45e6b
+  droid1142: 233ee4d3e35888bc88899d0c51b9985af14a496167d81dcb3debfdf94dfa1a8f
+  droid291: 9500d8a5a43afa006b96e8514d11aa73b266dde9420a42804b52f2bf7f6429e8
+  droid950: aeddba3a8d2252780a219837151e3618799ed6edabb15d08051d11bed65b43ce
+  droid820: 7b7a3e99886dbca8eebca93f3daadeaf242ad84c5049f427fc618bf9be01b941
+  droid302: 4c001e9dc96ddb2c96d248218120f7a49bb8ef9b37c799ee9177c4cf515d68b5
+  droid980: 944377bb940a8b97cfeacb5859282a8a4abec1af5d4fbca106822d4b7b62bc7a

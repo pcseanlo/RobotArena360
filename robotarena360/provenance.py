@@ -17,9 +17,11 @@ import importlib.util
 import json
 import os
 import platform
+import re
 import subprocess
 from collections.abc import Mapping
 
+from robotarena360 import config as ra_config
 from robotarena360 import paths as ra_paths
 
 MANIFEST_FORMAT = 1
@@ -57,6 +59,29 @@ def git_state(path: str) -> dict:
     }
 
 
+def changed_since(path: str, commit: str) -> list[str] | None:
+    """Tracked files that differ from ``commit`` in the checkout around ``path``, committed or not.
+
+    None when the checkout does not contain that commit.
+    """
+    changed = _output(["git", "-C", os.path.dirname(os.path.abspath(path)),
+                       "diff", "--name-only", "--ignore-submodules=all", commit])
+    return None if changed is None else changed.splitlines()
+
+
+def in_history(commit: str) -> bool:
+    """Is ``commit`` part of this RobotArena360 checkout's history?"""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return False
+    return _output(["git", "-C", os.path.dirname(os.path.abspath(ra_paths.__file__)),
+                    "merge-base", "--is-ancestor", commit, "HEAD"]) is not None
+
+
+def leaderboard() -> dict:
+    """The simulator and scene files of the current leaderboard version."""
+    return ra_config.load_yaml(os.path.join(ra_config.CONFIGS_DIR, "leaderboard.yaml"))
+
+
 def _package_version(name: str) -> str | None:
     try:
         return importlib.metadata.version(name)
@@ -74,11 +99,16 @@ def _eden_init() -> str | None:
 
 
 def collect_versions() -> dict:
-    eden = _eden_init()
+    eden_init = _eden_init()
+    eden = {"commit": None, "changed_files": None}
+    if eden_init:
+        eden = git_state(eden_init)
+        if eden["commit"]:
+            eden["changed_since_leaderboard"] = changed_since(eden_init, leaderboard()["eden_commit"])
     gpus = _output(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"])
     return {
         "robotarena360": git_state(ra_paths.__file__),
-        "eden": git_state(eden) if eden else {"commit": None, "changed_files": None},
+        "eden": eden,
         "packages": {name: _package_version(name) for name in PACKAGES},
         "python": platform.python_version(),
         "gpus": gpus.splitlines() if gpus else [],

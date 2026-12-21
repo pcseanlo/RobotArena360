@@ -14,10 +14,13 @@ import pytest
 
 from robotarena360 import cli
 from robotarena360 import config as ra_config
+from robotarena360 import paths as ra_paths
+from robotarena360 import provenance
 from robotarena360 import submission
 from robotarena360.scoring.loader import Episode
 
 SCENES = ["droid2", "droid7"]
+OFFICIAL = provenance.leaderboard()
 SECRET = "/home/some user/private lab"
 STEPS = 1200
 
@@ -30,6 +33,7 @@ def fake_rubric(monkeypatch):
                 "final_score": float(lifted), "cleanliness": 1.0, "success_step": None, "stage_peaks": {"lift": 1.0}}
 
     monkeypatch.setattr(submission, "score_episode", score)
+    monkeypatch.setattr(provenance, "in_history", lambda commit: commit == "a" * 40)
     monkeypatch.setattr(submission, "load_task", lambda scene: types.SimpleNamespace(instruction=f"do {scene}"))
     monkeypatch.setattr(submission, "result_record", lambda result, instruction: {**result, "instruction": instruction})
 
@@ -74,10 +78,12 @@ class Run:
         self.manifest = {
             "format": 1, "started": "2026-12-20T10:00:00",
             "versions": {"robotarena360": {"commit": "a" * 40, "changed_files": []},
-                         "eden": {"commit": "b" * 40, "changed_files": []}, "packages": {"genesis-world": "1.4.7"}},
+                         "eden": {"commit": OFFICIAL["eden_commit"], "changed_files": [],
+                                  "changed_since_leaderboard": []},
+                         "packages": dict(OFFICIAL["packages"])},
             "config": cfg,
             "scenes": {s: {"started": f"2026-12-20T10:{10 * i:02d}:00", "finished": f"2026-12-20T10:{10 * i + 9:02d}:00",
-                           "exit_code": 0, "assets": s} for i, s in enumerate(SCENES)},
+                           "exit_code": 0, "assets": OFFICIAL["scenes"][s]} for i, s in enumerate(SCENES)},
         }
         self.write_manifest()
 
@@ -177,6 +183,41 @@ def test_local_code_changes_are_disclosed_and_an_unknown_commit_blocks(run, asse
     assert "eden commit is unknown" in _errors(report)
 
 
+def test_another_simulator_or_scene_release_blocks(run, assets):
+    run.manifest["versions"]["packages"]["genesis-world"] = "1.5.0"
+    run.manifest["versions"]["eden"]["changed_since_leaderboard"] = ["eden/envs/base.py"]
+    run.manifest["scenes"]["droid7"]["assets"] = "0" * 64
+    run.write_manifest()
+    errors = _errors(run.check(assets))
+    assert "genesis-world 1.5.0 was used, leaderboard v1 needs" in errors
+    assert "the simulator differs" in errors and "eden/envs/base.py" in errors
+    assert "scene files differ from the official release: droid7" in errors
+
+
+def test_a_new_policy_adapter_is_allowed_and_disclosed(run, assets):
+    eden = run.manifest["versions"]["eden"]
+    eden.update(commit="c" * 40, changed_since_leaderboard=["eden/extensions/policies/myvla/policy.py"])
+    run.manifest["versions"]["robotarena360"]["commit"] = "d" * 40
+    run.write_manifest()
+    report = run.check(assets)
+    assert report.errors == []
+    assert "policies/myvla/policy.py" in report.warnings[0] and "not in the history" in report.warnings[1]
+
+    eden["changed_since_leaderboard"] = None  # e.g. a shallow clone of another commit
+    run.write_manifest()
+    assert "cannot be compared with the leaderboard's commit" in _errors(run.check(assets))
+
+
+def test_the_leaderboard_file_matches_this_checkout():
+    """Moving the Eden submodule or the scene list changes the benchmark: raise the leaderboard version."""
+    pinned = provenance._output(["git", "-C", ra_paths.REPO_ROOT, "rev-parse", "HEAD:Eden"])
+    if pinned is None:
+        pytest.skip("not a git checkout")
+    assert OFFICIAL["eden_commit"] == pinned
+    scenes = ra_config.load_yaml(ra_config._config_file("droid_benchmark", "scenes"))["scenes"]
+    assert list(OFFICIAL["scenes"]) == scenes
+
+
 def test_too_few_episodes_block_and_the_loss_is_disclosed(run, assets):
     run.npz[1].unlink()
     report = run.check(assets)
@@ -260,6 +301,18 @@ def test_verify_catches_edits(run, assets, tmp_path):
     assert "do not match SHA256SUMS" in errors and "disclosed episode counts" in errors
 
 
+def test_verify_finds_copied_trajectories(run, assets, tmp_path):
+    accepted = tmp_path / "accepted"
+    package = run.package(assets, accepted / "ours")
+    check = dict(scenes=SCENES, per_scene=2, log=lambda *_: None, accepted=accepted)
+    assert submission.verify_package(package, assets, **check).errors == []  # not a copy of itself
+    earlier = accepted / "lab-earlier" / submission.SUBMISSION_JSON
+    earlier.parent.mkdir()
+    earlier.write_text((package / submission.SUBMISSION_JSON).read_text())
+    assert _errors(submission.verify_package(package, assets, **check)) == \
+        "4 trajectories are identical to ones in lab-earlier"
+
+
 def test_an_unrelated_folder_is_not_overwritten(run, assets, tmp_path):
     (tmp_path / "mine").mkdir()
     (tmp_path / "mine" / "thesis.tex").write_text("x")
@@ -277,8 +330,10 @@ def hub(monkeypatch):
     calls = []
 
     class FakeApi:
+        role = "write"
+
         def whoami(self):
-            return {"name": "tester"}
+            return {"name": "tester", "auth": {"accessToken": {"role": self.role}}}
 
         def upload_folder(self, **kwargs):
             calls.append(kwargs)
@@ -308,6 +363,13 @@ def test_submit_opens_a_pull_request_only_after_confirmation(run, hub, monkeypat
     assert call["create_pr"] is True and call["repo_id"] == "org/data" and call["repo_type"] == "dataset"
     assert call["path_in_repo"].startswith("submissions/lab-my-vla-")
     assert "https://hub/pr/1" in capsys.readouterr().out
+
+
+def test_a_read_only_token_is_refused_before_packaging(run, hub, monkeypatch, capsys):
+    monkeypatch.setattr("huggingface_hub.HfApi.role", "read")
+    assert cli.main(["submit", str(run.dir), "--yes", *INFO]) == 2
+    assert "read-only" in capsys.readouterr().err
+    assert hub == [] and not (run.dir.parent / "gr00t_submission").exists()
 
 
 def test_submit_refuses_a_bad_run_and_missing_details(run, hub, capsys):

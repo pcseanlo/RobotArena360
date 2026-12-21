@@ -52,6 +52,8 @@ FREE_KEYS = {
 FREE_SECTIONS = ("scoring.", "recording.")
 # extra_args reach the evaluator last and can override any benchmark flag.
 ALLOWED_EXTRA_ARGS = ([], ["--robot", "franka"])
+# Where a new policy's adapter goes; everything else in Eden is the simulator.
+EDEN_POLICY_DIR = "eden/extensions/policies/"
 
 TRAJECTORY_KEYS = ("step", "env_dt", "policy_action_new", "arm_joint_qpos", "gripper_qpos", "ee_pos",
                    "object_pos", "object_quat_wxyz", "collision_profile_json")
@@ -77,6 +79,7 @@ class Report:
     summary: dict = field(default_factory=dict)
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     manifests: list[tuple[str, dict]] = field(default_factory=list)
+    trajectories: dict[str, str] = field(default_factory=dict)   # npz path in the run -> digest
 
 
 # --------------------------------------------------------------------------- config
@@ -189,21 +192,49 @@ def _check_manifests(report: Report) -> None:
                 report.errors.append(f"parts of the run used different {name} versions")
     _check_config(first["config"], report)
 
-    fingerprints: dict[str, set] = {}
-    for manifest in manifests:
-        for scene, entry in manifest["scenes"].items():
-            if entry.get("assets"):
-                fingerprints.setdefault(scene, set()).add(entry["assets"])
-    changed_assets = [scene for scene, seen in fingerprints.items() if len(seen) > 1]
-    if changed_assets:
-        report.errors.append(f"scene files changed between parts of the run: {_some(changed_assets)}")
+    _check_versions(first["versions"], report)
 
-    for name in ("robotarena360", "eden"):
-        state = first["versions"].get(name) or {}
-        if not state.get("commit"):
-            report.errors.append(f"the {name} commit is unknown: run from a git checkout")
-        elif state.get("changed_files"):
-            report.warnings.append(f"{name} had local changes in: {_some(state['changed_files'], 10)}")
+    official = provenance.leaderboard()["scenes"]
+    counted = {parse_episode_path(path).scene for path in report.episodes}
+    modified = sorted({scene for manifest in manifests for scene, entry in manifest["scenes"].items()
+                       if scene in counted and entry.get("started") and entry.get("assets") != official.get(scene)})
+    if modified:
+        report.errors.append(f"scene files differ from the official release: {_some(modified, 20)} "
+                             "(scripts/download_assets.sh fetches it)")
+
+
+def _check_versions(versions: Mapping, report: Report) -> None:
+    """The simulator must be the leaderboard's; policy code may differ, and is disclosed."""
+    official = provenance.leaderboard()
+    for name, want in official["packages"].items():
+        if versions["packages"].get(name) != want:
+            report.errors.append(f"{name} {versions['packages'].get(name)} was used, leaderboard "
+                                 f"{official['version']} needs {want}")
+
+    eden = versions.get("eden") or {}
+    if not eden.get("commit"):
+        report.errors.append("the eden commit is unknown: run from a git checkout")
+    elif eden.get("changed_since_leaderboard") is None:
+        report.errors.append(f"eden {eden['commit']} cannot be compared with the leaderboard's commit "
+                             f"{official['eden_commit']}, which that checkout does not contain")
+    else:
+        changed = eden["changed_since_leaderboard"]
+        simulator = [name for name in changed if not name.startswith(EDEN_POLICY_DIR)]
+        if simulator:
+            report.errors.append(f"the simulator differs from eden {official['eden_commit'][:12]} in: "
+                                 f"{_some(simulator, 10)}")
+        elif changed:
+            report.warnings.append(f"eden policy code differs from the leaderboard's in: {_some(changed, 10)}")
+
+    ours = versions.get("robotarena360") or {}
+    if not ours.get("commit"):
+        report.errors.append("the robotarena360 commit is unknown: run from a git checkout")
+        return
+    if not provenance.in_history(str(ours["commit"])):
+        report.warnings.append(f"robotarena360 commit {ours['commit']} is not in the history of this checkout, "
+                               "so its committed changes are not listed")
+    if ours.get("changed_files"):
+        report.warnings.append(f"robotarena360 had local changes in: {_some(ours['changed_files'], 10)}")
 
 
 # --------------------------------------------------------------------------- trajectories
@@ -275,6 +306,7 @@ def _check_episode(path: Path, run_dir: Path, setup: str, assets_root: str, benc
         if not same:
             report.warnings.append(f"{name}: its _score.json disagrees with the trajectory; the re-scored value counts")
     report.rows.append(row)
+    report.trajectories[row["npz"]] = digest
     return {"scene": ident.scene, "name": name, "digest": digest, **start}
 
 
@@ -458,10 +490,12 @@ def build_package(run_dir: str | os.PathLike, report: Report, policy: Mapping, o
     ra_batch.write_outputs(package, report.rows, report.summary)
     submission = {
         "format": PACKAGE_FORMAT,
+        "leaderboard": provenance.leaderboard()["version"],
         "created": provenance.now(),
         "policy": dict(policy),
         "results": _results(report),
         "episodes": report.counts,
+        "trajectories": report.trajectories,
         "warnings": scrub(warnings),
         "attestation": ATTESTATION,
     }
@@ -474,15 +508,34 @@ def build_package(run_dir: str | os.PathLike, report: Report, policy: Mapping, o
     return package
 
 
-def verify_package(package: str | os.PathLike, assets_root: str, **check_args) -> Report:
-    """Every check of :func:`check_run` on a package, plus its checksums and the results it claims."""
+def _check_copied(package: Path, report: Report, accepted: Path) -> None:
+    """Compare the trajectories with those listed by the packages under ``accepted``."""
+    if not accepted.is_dir():
+        raise SubmissionError(f"not a folder of accepted packages: {accepted}")
+    ours = set(report.trajectories.values())
+    for path in sorted(accepted.rglob(SUBMISSION_JSON)):
+        if path.parent.resolve() == package.resolve():
+            continue
+        shared = ours & set(json.loads(path.read_text(encoding="utf-8")).get("trajectories", {}).values())
+        if shared:
+            report.errors.append(f"{len(shared)} trajectories are identical to ones in {path.parent.name}")
+
+
+def verify_package(package: str | os.PathLike, assets_root: str, *, accepted: str | os.PathLike | None = None,
+                   **check_args) -> Report:
+    """Every check of :func:`check_run` on a package, plus its checksums and the results it claims.
+
+    ``accepted`` is a folder with earlier packages (their ``submission.json`` is enough) to look for
+    copied trajectories in.
+    """
     package = Path(package)
     links = [p.name for p in package.rglob("*") if p.is_symlink()]
     if links:
         raise SubmissionError(f"the package contains symbolic links: {_some(links)}")
     try:
         submission = json.loads((package / SUBMISSION_JSON).read_text(encoding="utf-8"))
-        claimed, counts = submission["results"], submission["episodes"]
+        claimed, counts, trajectories = submission["results"], submission["episodes"], submission["trajectories"]
+        made_for = submission["leaderboard"]
         listed = dict(reversed(line.split("  ", 1))
                       for line in (package / CHECKSUMS).read_text(encoding="utf-8").splitlines())
         counts = {str(s): {k: int(c[k]) for k in ("recorded", "present", "submitted")} for s, c in counts.items()}
@@ -498,6 +551,13 @@ def verify_package(package: str | os.PathLike, assets_root: str, **check_args) -
         report.errors.append(f"checksum mismatch: {_some(damaged)}")
     if claimed != _results(report):
         report.errors.append(f"claimed results {claimed} differ from the re-scored {_results(report)}")
+    if trajectories != report.trajectories:
+        report.errors.append(f"the trajectory list in {SUBMISSION_JSON} does not match the trajectories")
+    current = provenance.leaderboard()["version"]
+    if made_for != current:
+        report.errors.append(f"made for leaderboard {made_for}, this checkout has {current}")
+    if accepted is not None:
+        _check_copied(package, report, Path(accepted))
     return report
 
 
@@ -514,9 +574,13 @@ def account() -> str:
     from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError
 
     try:
-        return HfApi().whoami()["name"]
+        user = HfApi().whoami()
     except (LocalTokenNotFoundError, HfHubHTTPError) as exc:
         raise SubmissionError("not logged in to Hugging Face; run `hf auth login` first") from exc
+    if ((user.get("auth") or {}).get("accessToken") or {}).get("role") == "read":
+        raise SubmissionError("this Hugging Face token is read-only and cannot open a pull request; run "
+                              "`hf auth login --force` and use the browser login or a token of type 'write'")
+    return user["name"]
 
 
 def upload(package: str | os.PathLike, repo: str, policy: Mapping) -> str:

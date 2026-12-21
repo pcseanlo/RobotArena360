@@ -21,6 +21,9 @@ hf auth login
 ra360 submit results/leaderboard/<name>
 ```
 
+The browser login is the simplest. A pasted token must be of type **write**: a read-only token cannot
+open a pull request. `ra360 submit` uses the saved login; the token is not part of the upload.
+
 Step 3 asks for the policy name, the organization, the checkpoint URL (or `closed`) and whether the
 policy was trained or tuned on the benchmark scenes. It shows what it will upload and where, and waits
 for you to type `yes`. To skip the questions, pass `--name`, `--organization`, `--checkpoint` and
@@ -35,6 +38,9 @@ simulator versions and settings.
 - No scripted actions and no per-scene prompts, settings or checkpoints.
 - Do not remove, repeat or select episodes by their outcome. The first 6 episodes of each scene, in
   recording order, are the ones that count; later ones are ignored.
+- Use the simulator and scene files of the current leaderboard version, listed in
+  `configs/leaderboard.yaml`: the Eden submodule as shipped and the released scene assets. A new
+  policy may add its adapter under `eden/extensions/policies/`.
 - Leave `configs/benchmark_default.yaml` unchanged. Settings under `policy.<name>` are yours to choose
   and are published with the entry.
 
@@ -47,8 +53,9 @@ The command recomputes every score from the recorded trajectories. It ignores `*
 |---|---|
 | A benchmark scene with fewer than 6 episodes | Episodes that were recorded but are no longer in the folder |
 | A physics, rendering or episode setting that differs from the benchmark, in the config or as recorded by the simulator | Episodes beyond the first 6 |
+| An Eden, Genesis or Nyx version, or a scene file, that is not the leaderboard's | Changed or added policy code in Eden (file names only) |
 | `extra_args`, which can override any benchmark flag | Policy settings that differ from the shipped config |
-| An episode with no run manifest covering it, or an unknown RobotArena360 or Eden commit | Local code changes (file names only) |
+| An episode with no run manifest covering it, or an unknown RobotArena360 or Eden commit | Local RobotArena360 changes (file names only), or a commit that is not in the official history |
 | Parts of the run made with different versions, settings or scene files | A `_score.json` that disagrees with its trajectory |
 | Objects or arm starting more than 1 mm / 0.001 rad apart between episodes of a scene | Missing main-camera videos |
 | Duplicate, incomplete or unreadable trajectories | |
@@ -83,7 +90,11 @@ no GPU or simulator, only this package and the scene metadata:
 
 ```bash
 ra360 submit --verify path/to/package
+ra360 submit --verify path/to/package --accepted path/to/submissions   # also look for copied trajectories
 ```
+
+`--accepted` is a folder of earlier packages; their `submission.json` files are enough. It finds
+trajectories that are identical to earlier ones, not slightly altered copies.
 
 Run it from a clean checkout: the benchmark settings and rubric it compares against are the ones in
 your checkout. Packages are untrusted input; trajectories are read with pickling disabled.

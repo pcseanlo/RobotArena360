@@ -100,6 +100,9 @@ lives in `Eden/eden/extensions/policies/<name>/`; on this side you touch `evalua
   `relative=False` is the solver frame (centre of mass + principal axes of a free body); writing a
   `default_root_quat` there rotates the object by its inertial alignment (droid2's tiger toppled).
   Only fixed surfaces may be posed with `relative=False` (`tests/test_eden_adaptation.py` pins it).
+- `configs/leaderboard.yaml` pins the Eden commit, Genesis/Nyx versions and scene file hashes a submission
+  must have been made with (`tests/test_submission.py` compares it with the submodule). Moving any of them
+  makes published entries incomparable: raise its `version` and re-run them, do not just update the pin.
 - The Robotiq and wrist camera sit at +45 deg yaw (`physics.gripper_mount_yaw_deg`), as on the real
   DROID rig and in the GPT6 layout run; every reset settles objects at their refined poses
   (`physics.object_settle`).

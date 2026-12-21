@@ -42,6 +42,7 @@ every simulation parameter.
 [Evaluation protocol](#evaluation-protocol) ·
 [Outputs](#outputs) ·
 [Scoring](#success-and-scoring) ·
+[Submitting](#submitting-to-the-leaderboard) ·
 [Configuration](#configuration) ·
 [CLI reference](#cli-reference) ·
 [Cluster](#running-on-a-slurm-cluster) ·
@@ -285,7 +286,8 @@ Things to know about how runs behave:
 
 - **Re-running adds episodes.** Running a scene again into the same run name appends new
   episode folders; nothing is overwritten or skipped. To redo a scene, delete its
-  `<scene>_<timestamp>_*` folder first, or use a new run name.
+  `<scene>_<timestamp>_*` folder first, or use a new run name. For a leaderboard run, use a new
+  run name: a submission reports episodes that were removed.
 - **A failing scene does not stop the run.** The runner reports the failure, continues with
   the next scene and exits non-zero at the end. `--fail-fast` stops at the first failure.
 - **Server checks:** the runner waits up to `policy.ready_timeout_s` (30 min by default) for
@@ -320,8 +322,8 @@ It fixes:
   interval, plus the mean score. Both are in `summary.json` and `leaderboard.md`.
 - **Provisional runs:** a run with a missing scene or fewer than 6 episodes in any scene is
   marked `provisional`.
-- **What to record:** the RobotArena360 commit and the Eden submodule commit
-  (`git submodule status`).
+- **What to record:** nothing by hand. Each run writes the RobotArena360 and Eden commits, the
+  package versions and the config to `run_manifest_<stamp>.json`.
 - **Comparisons:** scores are only comparable between runs on the same Eden and Genesis.
   [docs/REFERENCE_RUN.md](docs/REFERENCE_RUN.md#changes-since-the-reference-run) lists what
   changed since the lab's reference run.
@@ -337,6 +339,7 @@ whether it stayed put. Check it when a scene looks wrong from the first frame.
 results/<run.name>/<policy>/
   merged_config_<stamp>.yaml          # the full merged config of this invocation
   argv_<stamp>.txt                    # the evaluator command line per scene
+  run_manifest_<stamp>.json           # commits, package versions, config, when each scene ran
   object_material_manifest.json       # material settings resolved for every object
   episodes.csv                        # one row per episode: score, success, success step, stage peaks
   summary.json                        # per-scene and macro/micro metrics with bootstrap intervals
@@ -422,6 +425,24 @@ ra360 run --policy gr00t --viz                                     # render afte
 
 `--video` and `--review` need `ffmpeg` on the PATH; the other two only need matplotlib.
 
+## Submitting to the leaderboard
+
+After a full run with the shipped settings, one command checks it, packages it and opens a pull
+request on the submissions dataset:
+
+```bash
+ra360 submit results/<run.name>/<policy> --dry-run    # check and package; uploads nothing
+hf auth login                                         # once, free Hugging Face account
+ra360 submit results/<run.name>/<policy>
+```
+
+It recomputes every score from the recorded trajectories, compares the settings with the
+benchmark, and removes local paths from what it uploads. The rules, the full list of checks and
+the contents of the package are in [docs/SUBMITTING.md](docs/SUBMITTING.md).
+
+**The submissions dataset is not open yet.** Until it is, use `--dry-run` to see whether a run
+qualifies.
+
 ## Configuration
 
 Layers merge in this order, later wins:
@@ -473,6 +494,7 @@ is in [docs/REFERENCE_RUN.md](docs/REFERENCE_RUN.md).
 |---|---|
 | `ra360 run` | Evaluate a policy on the benchmark scenes |
 | `ra360 score RUN_DIR` | Score a run folder and write `episodes.csv`, `summary.json`, `leaderboard.md` |
+| `ra360 submit RUN_DIR` | Check a finished benchmark run and submit it to the leaderboard ([docs/SUBMITTING.md](docs/SUBMITTING.md)) |
 | `ra360 show-config` | Print the merged configuration |
 | `ra360 list-scenes` | List the scenes in the assets root with file check, task-spec status and instruction |
 
@@ -578,6 +600,8 @@ robotarena360/            package
   evaluator.py            scene assembly + rollout
   config.py  paths.py     YAML -> argv, asset layout
   cli.py  probe.py        `ra360`, policy-server readiness probe
+  provenance.py           run manifest: commits, versions, config, scene hashes
+  submission.py           `ra360 submit`: check, package, verify, upload
   scoring/                success conditions + staged scoring (vendored evalkit), batch aggregation
   task_specs/             one TaskSpec per benchmark scene
   physics/                collision/contact profiles, reset-time object settle
@@ -586,7 +610,7 @@ robotarena360/            package
 Eden/                     simulator submodule (pcseanlo/Eden)
 scripts/                  download_assets.sh, upload_assets_to_hf.sh, slurm/
 .claude/skills/           deploy-vla: Claude Code skill that wires a new policy end to end
-docs/                     POLICY_SERVERS.md, REFERENCE_RUN.md, SCORING_SPEC.md,
+docs/                     POLICY_SERVERS.md, REFERENCE_RUN.md, SCORING_SPEC.md, SUBMITTING.md,
                           RENDERING_AND_PHYSICS.md, CONTAINERS.md, UPSTREAM_SYNC.md
 tests/                    pytest
 ```
@@ -596,6 +620,7 @@ tests/                    pytest
 ```bash
 pytest tests/test_config_reference.py tests/test_config_flags.py tests/test_object_settle.py   # fast, no GPU
 pytest tests/test_world_lab_evaluate_placement.py   # evaluator helpers against stubbed Eden; run it in its own pytest call
+pytest tests/test_submission.py                     # ra360 submit on synthetic runs, no GPU or network
 pytest tests/test_scoring_golden.py                 # vendored rubric reproduces the lab's reference scores (needs the reference rollouts)
 pytest tests                                        # full suite (needs the simulator venv for a few modules)
 ```

@@ -7,6 +7,7 @@ simulator.
 
 from __future__ import annotations
 
+import json
 import signal
 import sys
 
@@ -58,6 +59,20 @@ def test_a_crashed_scene_is_reported_and_the_rest_still_run(fake_assets, tmp_pat
     err = capsys.readouterr().err
     assert "evaluator was killed by SIGSEGV for scene droid7" in err
     assert "1 scene(s) failed: droid7" in err
+
+
+def test_the_run_manifest_records_versions_config_and_every_scene(fake_assets, tmp_path, monkeypatch):
+    _run(tmp_path, monkeypatch, {"droid7": 3})
+    _run(tmp_path, monkeypatch, {})  # a second part, possibly within the same second
+    paths = sorted((tmp_path / "out").rglob("run_manifest_*.json"))
+    assert len(paths) == 2
+    first, _ = sorted((json.loads(p.read_text()) for p in paths),
+                      key=lambda m: m["scenes"]["droid7"]["exit_code"], reverse=True)
+    assert [first["scenes"][s]["exit_code"] for s in SCENES] == [0, 3, 0]
+    assert all(first["scenes"][s]["started"] <= first["scenes"][s]["finished"] for s in SCENES)
+    assert len(first["scenes"]["droid2"]["assets"]) == 64
+    assert first["config"]["policy"]["name"] == "gr00t"
+    assert set(first["versions"]) >= {"robotarena360", "eden", "packages"}
 
 
 def test_fail_fast_stops_at_the_first_failing_scene(fake_assets, tmp_path, monkeypatch, capsys):

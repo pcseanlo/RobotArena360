@@ -1,0 +1,89 @@
+# Submitting to the leaderboard
+
+`ra360 submit` checks a finished benchmark run, packages it, and opens a pull request with it on
+the submissions dataset on Hugging Face. Entries appear on the
+[leaderboard](https://robotarena360.github.io/leaderboard/) after review.
+
+> **Status:** the submissions dataset is not open yet. Until it is, use `--dry-run`: it runs every
+> check and builds the package without uploading anything.
+
+## Steps
+
+```bash
+# 1. the full benchmark, with the shipped settings: 20 scenes x 6 episodes
+ra360 run --policy <name> --run-name leaderboard
+
+# 2. check and package it; uploads nothing
+ra360 submit results/leaderboard/<name> --dry-run
+
+# 3. submit it (free Hugging Face account; log in once)
+hf auth login
+ra360 submit results/leaderboard/<name>
+```
+
+Step 3 asks for the policy name, the organization, the checkpoint URL (or `closed`) and whether the
+policy was trained or tuned on the benchmark scenes. It shows what it will upload and where, and waits
+for you to type `yes`. To skip the questions, pass `--name`, `--organization`, `--checkpoint` and
+`--trained-on-scenes yes|no`, plus `--yes`. `--paper`, `--code` and `--notes` are optional.
+
+A run may be split over several jobs that share a `--run-name`. All parts must use the same commit,
+simulator versions and settings.
+
+## Rules
+
+- One policy, with the same checkpoint and settings for every scene.
+- No scripted actions and no per-scene prompts, settings or checkpoints.
+- Do not remove, repeat or select episodes by their outcome. The first 6 episodes of each scene, in
+  recording order, are the ones that count; later ones are ignored.
+- Leave `configs/benchmark_default.yaml` unchanged. Settings under `policy.<name>` are yours to choose
+  and are published with the entry.
+
+## What is checked
+
+The command recomputes every score from the recorded trajectories. It ignores `*_score.json`,
+`summary.json` and the verdict in the file names.
+
+| Blocks the submission | Published as a note |
+|---|---|
+| A benchmark scene with fewer than 6 episodes | Episodes that were recorded but are no longer in the folder |
+| A physics, rendering or episode setting that differs from the benchmark, in the config or as recorded by the simulator | Episodes beyond the first 6 |
+| `extra_args`, which can override any benchmark flag | Policy settings that differ from the shipped config |
+| An episode with no run manifest covering it, or an unknown RobotArena360 or Eden commit | Local code changes (file names only) |
+| Parts of the run made with different versions, settings or scene files | A `_score.json` that disagrees with its trajectory |
+| Objects or arm starting more than 1 mm / 0.001 rad apart between episodes of a scene | Missing main-camera videos |
+| Duplicate, incomplete or unreadable trajectories | |
+
+These checks cannot catch someone who edits the manifest to hide removed episodes, or who submits
+trajectories that did not come from the simulator. Only a re-run of the policy can.
+
+**Run manifests.** `ra360 run` writes `run_manifest_<stamp>.json` with the commits, package versions,
+GPU, merged config, a hash of each scene's files, and when each scene ran. Runs made before this file
+existed cannot be submitted.
+
+## What is uploaded
+
+The package is written to `results/<run>/<policy>_submission/`, so you can look through it first:
+
+| File | Content |
+|---|---|
+| `submission.json` | Policy details, results, episode counts, notes |
+| `episodes.csv`, `summary.json`, `leaderboard.md` | Re-scored results |
+| `run_manifest_*.json` | How the run was made, without the server address and output folder |
+| `<scene>_<stamp>_<model>/*_sim_stats.npz` | Trajectories, about 2.5 MB per episode |
+| `<scene>_<stamp>_<model>/*_main.mp4` | Main-camera video, about 12 MB per episode (`--no-videos` leaves them out) |
+| `SHA256SUMS` | Checksums of all of the above |
+
+Absolute paths are cut to their file name, because they reveal account and machine names. The upload
+is public and shows your Hugging Face account.
+
+## For reviewers
+
+Repeat every check on a package somebody else built, plus its checksums and claimed results. It needs
+no GPU or simulator, only this package and the scene metadata:
+
+```bash
+ra360 submit --verify path/to/package
+```
+
+Run it from a clean checkout: the benchmark settings and rubric it compares against are the ones in
+your checkout. Packages are untrusted input; trajectories are read with pickling disabled.

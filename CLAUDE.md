@@ -33,7 +33,8 @@ deliberately not declared in `pyproject.toml`. After cloning: `git submodule upd
 
 | Path | What it is |
 |---|---|
-| `robotarena360/cli.py` | `ra360` entry point: `run`, `score`, `show-config`, `list-scenes` |
+| `robotarena360/cli.py` | `ra360` entry point: `run`, `score`, `submit`, `show-config`, `list-scenes` |
+| `robotarena360/provenance.py`, `submission.py` | `run_manifest_*.json` written by `ra360 run`; `ra360 submit` (check, package, `--verify`, upload; see `docs/SUBMITTING.md`) |
 | `robotarena360/config.py` | YAML layering + YAML→argv translation (`POLICY_MODEL_NAMES`, `SECTION_PREFIXES`, `build_argv`) |
 | `robotarena360/evaluator.py` | The whole evaluation loop (~8k lines): argparse, scene build, `POLICY_REGISTRY`, `build_policy`, `build_action_obs_options`, rollout, recording |
 | `robotarena360/configs/` | Shipped YAML: `benchmark_default.yaml`, `policies/<name>.yaml`, `visual/*.yaml`, `scenes/droid_benchmark.yaml` (`configs/` at repo root is a symlink to it) |
@@ -41,7 +42,7 @@ deliberately not declared in `pyproject.toml`. After cloning: `git submodule upd
 | `robotarena360/physics/`, `surface/`, `control/` | Collision/contact profiles, operation-surface fitting, gripper/arm control helpers |
 | `robotarena360/task_specs/` | One `droidNNN.py` per scene: instruction, objects, success rubric |
 | `robotarena360/scoring/` | Vendored evalkit: `ra360 score`, `episodes.csv`, `leaderboard.md`, viz |
-| `docs/` | `POLICY_SERVERS.md` (how to launch each server), `REFERENCE_RUN.md`, `SCORING_SPEC.md`, `RENDERING_AND_PHYSICS.md` (visual profile, shadow modes, physics keys, gs-nyx versions), `CONTAINERS.md` (SIF/Docker build, venv in container), `UPSTREAM_SYNC.md` (which upstream evaluator / Eden state the release matches, what to preserve when syncing) |
+| `docs/` | `POLICY_SERVERS.md` (how to launch each server), `REFERENCE_RUN.md`, `SCORING_SPEC.md`, `SUBMITTING.md` (leaderboard rules and checks), `RENDERING_AND_PHYSICS.md` (visual profile, shadow modes, physics keys, gs-nyx versions), `CONTAINERS.md` (SIF/Docker build, venv in container), `UPSTREAM_SYNC.md` (which upstream evaluator / Eden state the release matches, what to preserve when syncing) |
 | `tests/` | pytest; most need the sim venv, `test_world_lab_evaluate_placement.py` stubs it |
 | `results/<run>/<policy>/` | Outputs: `argv_*.txt`, `merged_config_*.yaml`, episode dirs, `episodes.csv`, `leaderboard.md` |
 | `RobotArena360_assets/` | Downloaded scene assets (`bash scripts/download_assets.sh`) |
@@ -67,6 +68,7 @@ ra360 run --policy cosmos3 --scenes droid2 --episodes 1 --host <server-node> --p
 ra360 run --policy gr00t --dry-run          # print merged config + per-scene argv, no sim
 ra360 show-config --policy molmoact2
 ra360 score results/generic-home-1200/gr00t --viz
+ra360 submit results/<run>/<policy> --dry-run   # check and package for the leaderboard, no upload
 pytest tests/test_config_reference.py tests/test_world_lab_evaluate_placement.py   # fast, no GPU
 ```
 

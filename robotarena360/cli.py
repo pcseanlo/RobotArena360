@@ -15,6 +15,8 @@ import traceback
 from robotarena360 import config as ra_config
 from robotarena360 import paths as ra_paths
 from robotarena360 import probe as ra_probe
+from robotarena360 import provenance as ra_provenance
+from robotarena360 import submission as ra_submission
 from robotarena360.scoring import batch as ra_batch
 
 
@@ -188,6 +190,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     with open(os.path.join(rec_dir, f"argv_{stamp}.txt"), "w", encoding="utf-8") as handle:
         for scene in scenes:
             handle.write(f"# {scene}\n{shlex.join(per_scene_argv[scene])}\n\n")
+    manifest = ra_provenance.RunManifest(rec_dir, stamp, cfg, scenes)
 
     if not args.skip_probe:
         timeout_s = float(ra_config.get_path(cfg, "policy.ready_timeout_s", 0) or 0)
@@ -210,6 +213,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             if final:
                 print("\n" + ra_batch.leaderboard_markdown(summary))
                 print(f"[ra360] wrote {paths['episodes']}, {paths['summary']}, {paths['leaderboard']}")
+                if not summary["macro"]["provisional"]:
+                    print(f"[ra360] check it for the leaderboard: ra360 submit {shlex.quote(rec_dir)} --dry-run")
             else:
                 macro = summary["macro"]
                 print(f"[ra360] running leaderboard: {macro['n_episodes']} episodes, "
@@ -222,7 +227,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     for index, scene in enumerate(scenes, 1):
         print(f"\n===== [{index}/{len(scenes)}] {scene} =====")
         print("[ra360] " + shlex.join(["ra360-evaluator", *per_scene_argv[scene]]), flush=True)
+        manifest.scene_started(scene, assets_root, splat_name)
         code = run_evaluator(per_scene_argv[scene])
+        manifest.scene_finished(scene, code)
         if code != 0:
             failed.append(scene)
             print(f"ERROR: evaluator {_describe_exit(code)} for scene {scene}; continuing.", file=sys.stderr)
@@ -266,6 +273,87 @@ def cmd_score(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ask(question: str) -> str:
+    try:
+        return input(question).strip()
+    except EOFError:
+        return ""
+
+
+def _policy_info(args: argparse.Namespace) -> tuple[dict, list[str]]:
+    """What the leaderboard shows about the policy, and the flags still missing for it."""
+    interactive = sys.stdin.isatty() and not args.yes and not args.dry_run
+    missing = []
+    for flag, question in (
+        ("name", "Policy name shown on the leaderboard: "),
+        ("organization", "Organization: "),
+        ("checkpoint", "Checkpoint URL (or 'closed'): "),
+        ("trained_on_scenes", "Was it trained or tuned on the benchmark scenes, or on data made from them? [yes/no]: "),
+    ):
+        value = getattr(args, flag)
+        if not value and interactive:
+            value = _ask(question)
+            if flag == "trained_on_scenes":
+                value = {"y": "yes", "n": "no"}.get(value.lower(), value.lower())
+                value = value if value in ("yes", "no") else ""
+            setattr(args, flag, value)
+        if not value:
+            missing.append("--" + flag.replace("_", "-"))
+    keys = ("name", "organization", "checkpoint", "trained_on_scenes", "paper", "code", "notes")
+    return {key: getattr(args, key) or None for key in keys}, missing
+
+
+def _print_report(report: ra_submission.Report) -> None:
+    if report.rows:
+        print("\n" + ra_batch.leaderboard_markdown(report.summary))
+    for warning in report.warnings:
+        print(f"  note   {warning}")
+    for error in report.errors:
+        print(f"  ERROR  {error}")
+    print(f"\n[submit] {len(report.errors)} error(s), {len(report.warnings)} note(s)")
+
+
+def cmd_submit(args: argparse.Namespace) -> int:
+    run_dir = os.path.abspath(args.run_dir)
+    if not os.path.isdir(run_dir):
+        print(f"ra360 submit: not a directory: {run_dir}", file=sys.stderr)
+        return 2
+    assets_root = ra_paths.resolve_assets_root(args.assets_root)
+    if args.verify:
+        report = ra_submission.verify_package(run_dir, assets_root)
+        _print_report(report)
+        return 1 if report.errors else 0
+
+    report = ra_submission.check_run(run_dir, assets_root)
+    _print_report(report)
+    if report.errors:
+        print("[submit] nothing was packaged or uploaded; see docs/SUBMITTING.md", file=sys.stderr)
+        return 1
+    policy, missing = _policy_info(args)
+    if missing and not args.dry_run:
+        print(f"ra360 submit: missing {' '.join(missing)}", file=sys.stderr)
+        return 2
+    user = None if args.dry_run else ra_submission.account()
+    package = ra_submission.build_package(run_dir, report, policy, args.out or f"{run_dir}_submission",
+                                          videos=not args.no_videos)
+    size = ra_submission.package_size(package) / 1e6
+    print(f"[submit] package: {package} ({size:.0f} MB)")
+    if args.dry_run:
+        if missing:
+            print(f"[submit] still needed to submit: {' '.join(missing)}")
+        print("[submit] dry run: nothing was uploaded")
+        return 0
+
+    print(f"\nThis uploads {size:.0f} MB to the public dataset {args.repo} as Hugging Face user {user}:\n"
+          "the policy details above, the re-scored results, the trajectories and the videos.\n"
+          f"By submitting you confirm: {ra_submission.ATTESTATION}")
+    if not args.yes and _ask("Type 'yes' to submit: ").lower() != "yes":
+        print("[submit] cancelled; nothing was uploaded")
+        return 1
+    print(f"[submit] submitted: {ra_submission.upload(package, args.repo, policy)}")
+    return 0
+
+
 # ------------------------------------------------------------------ entry
 
 
@@ -304,6 +392,27 @@ def build_parser() -> argparse.ArgumentParser:
     _add_viz_args(score)
     score.set_defaults(func=cmd_score)
 
+    submit = sub.add_parser("submit", help="Check a finished benchmark run and submit it to the leaderboard.")
+    submit.add_argument("run_dir", help="results/<run.name>/<policy> (with --verify: a submission package).")
+    submit.add_argument("--dry-run", action="store_true", help="Check and package the run; upload nothing.")
+    submit.add_argument("--verify", action="store_true",
+                        help="Re-check a submission package somebody else built; upload nothing.")
+    submit.add_argument("--name", default=None, help="Policy name shown on the leaderboard.")
+    submit.add_argument("--organization", default=None)
+    submit.add_argument("--checkpoint", default=None, help="URL of the checkpoint, or 'closed'.")
+    submit.add_argument("--trained-on-scenes", choices=("yes", "no"), default=None,
+                        help="Was the policy trained or tuned on the benchmark scenes, or on data made from them?")
+    submit.add_argument("--paper", default=None, help="Paper or report URL.")
+    submit.add_argument("--code", default=None, help="Code URL.")
+    submit.add_argument("--notes", default=None, help="Anything reviewers should know.")
+    submit.add_argument("--no-videos", action="store_true", help="Leave out the main-camera videos.")
+    submit.add_argument("--out", default=None, help="Package folder (default: <run_dir>_submission).")
+    submit.add_argument("--repo", default=os.environ.get(ra_submission.REPO_ENV, ra_submission.DEFAULT_REPO),
+                        help="Hugging Face dataset that receives the pull request (default: %(default)s).")
+    submit.add_argument("--yes", "-y", action="store_true", help="Do not ask for confirmation.")
+    submit.add_argument("--assets-root", default=None)
+    submit.set_defaults(func=cmd_submit)
+
     show = sub.add_parser("show-config", help="Print the merged configuration.")
     _add_config_args(show)
     show.set_defaults(func=cmd_show_config)
@@ -319,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args) or 0)
-    except (ra_config.ConfigError, FileNotFoundError) as exc:
+    except (ra_config.ConfigError, ra_submission.SubmissionError, FileNotFoundError) as exc:
         print(f"ra360: {exc}", file=sys.stderr)
         return 2
 

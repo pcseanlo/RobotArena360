@@ -200,7 +200,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("[ra360] policy server is up")
 
     benchmark_scenes = list(ra_config.get_path(cfg, "run.scenes") or [])
-    min_episodes = int(ra_config.get_path(cfg, "scoring.min_episodes", 4) or 0)
+    min_episodes = int(ra_config.get_path(cfg, "scoring.min_episodes", 6) or 0)
 
     def aggregate(final: bool) -> None:
         try:
@@ -298,7 +298,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Ignore existing *_score.json sidecars and re-run the task specs on the npz files.")
     score.add_argument("--scenes-file", default="droid_benchmark",
                        help="Scene list defining the benchmark coverage (configs/scenes/<name>.yaml); '' for none.")
-    score.add_argument("--min-episodes", type=int, default=4,
+    score.add_argument("--min-episodes", type=int, default=6,
                        help="Scenes with fewer episodes mark the summary as provisional.")
     score.add_argument("--setup", default=None, help="Label for the 'setup' column (default: <policy>/<run.name>).")
     _add_viz_args(score)

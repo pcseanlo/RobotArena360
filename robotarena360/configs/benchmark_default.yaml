@@ -12,7 +12,7 @@
 run:
   name: generic-home-1200          # results/<run.name>/<policy.name>/
   output_root: ./results
-  episodes: 4
+  episodes: 6                      # per scene, as on the leaderboard (the reference run used 4)
   max_steps: 1200                  # executed policy actions per episode
   seed: 0                          # informational; the policy server owns its own seed
   scenes_file: scenes/droid_benchmark.yaml
@@ -93,7 +93,7 @@ sysid:
 scoring:
   task: true                       # in-process success + staged score per episode (--score-task)
   rubric_tag: v2                   # label recorded in every _score.json (--score-rubric-tag)
-  min_episodes: 4                  # runner-only: summary is "provisional" below this per scene
+  min_episodes: 6                  # runner-only: summary is "provisional" below this per scene
 
 policy:
   name: gr00t                      # configs/policies/<name>.yaml (or --policy)

@@ -140,7 +140,7 @@ def summarize(
     rows: list[dict],
     *,
     benchmark_scenes: list[str] | None = None,
-    min_episodes: int = 4,
+    min_episodes: int = 6,
     bootstrap_samples: int = BOOTSTRAP_SAMPLES,
     seed: int = BOOTSTRAP_SEED,
 ) -> dict:

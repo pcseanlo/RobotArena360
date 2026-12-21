@@ -68,7 +68,7 @@ class Episode:
     @classmethod
     def from_npz(cls, path: str | Path) -> "Episode":
         path = Path(path)
-        with np.load(path, allow_pickle=True) as npz:
+        with np.load(path, allow_pickle=False) as npz:
             data = {k: npz[k] for k in npz.files}
         return cls(path, data, _parse_identity(path))
 

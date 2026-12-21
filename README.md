@@ -254,7 +254,7 @@ Some notes on the scene list:
 ## Running the benchmark
 
 ```bash
-ra360 run --policy gr00t                                  # all 20 scenes x 4 episodes (the benchmark)
+ra360 run --policy gr00t                                  # all 20 scenes x 6 episodes (the benchmark)
 ra360 run --policy pi05 --host gpu-node-12 --port 8020    # server on another node
 ra360 run --policy gr00t --scenes droid2 droid7 --episodes 2
 ra360 run --policy gr00t --run-name my-ablation --set physics.arm_gain_profile=pi-sysid
@@ -269,7 +269,7 @@ For each scene, the runner:
 
 At the end it prints the leaderboard.
 
-**Planning a full run:** a full run is 80 episodes per policy. At 10 to 55 minutes per
+**Planning a full run:** a full run is 120 episodes per policy. At 10 to 55 minutes per
 episode, a single process takes one to several days. Split it across machines or jobs by
 scene, using the same `--run-name`. Each scene's episodes get their own folder, and the
 scorer simply collects every episode it finds. Once all parts finish, write the final
@@ -304,7 +304,7 @@ It fixes:
 |---|---|
 | Robot | Hand-less Franka Panda (the arm DROID policies were trained on) with a Robotiq 2F-85, mounted at +45° yaw as on the real DROID rig; DROID exterior camera from the original episode's calibration, plus the wrist camera |
 | Control | Policy acts every 1/15 s (DROID's 15 Hz); 50 Hz control plant (4 ms physics step, 4 substeps); 40 ms action delay; stock arm gains |
-| Episode | 1200 executed policy actions (80 s at 15 Hz), 4 episodes per scene, 20 scenes |
+| Episode | 1200 executed policy actions (80 s at 15 Hz), 6 episodes per scene, 20 scenes |
 | Reset | Arm at the generic home pose; objects at the release's refined layout poses, held upright while they settle onto the table, then released into free physics (150 steps, before the first observation); policy server reset |
 | Rendering | Photoreal Nyx path tracing (64 spp, denoised), Gaussian-splat background, native-catcher shadows; one render per policy action |
 | Scoring | Per-scene task spec on the recorded trajectories (rubric `v2`) |
@@ -318,7 +318,7 @@ It fixes:
 
 - **Headline metric:** the macro success rate (scenes weighted equally) with its 95%
   interval, plus the mean score. Both are in `summary.json` and `leaderboard.md`.
-- **Provisional runs:** a run with a missing scene or fewer than 4 episodes in any scene is
+- **Provisional runs:** a run with a missing scene or fewer than 6 episodes in any scene is
   marked `provisional`.
 - **What to record:** the RobotArena360 commit and the Eden submodule commit
   (`git submodule status`).
@@ -326,7 +326,7 @@ It fixes:
   [docs/REFERENCE_RUN.md](docs/REFERENCE_RUN.md#changes-since-the-reference-run) lists what
   changed since the lab's reference run.
 - **Run-to-run variation:** results vary between episodes because policy servers sample
-  their actions. This is why the benchmark uses 4 episodes per scene and reports intervals.
+  their actions. This is why the benchmark uses 6 episodes per scene and reports intervals.
 
 The settle step logs one `[object settle]` line per object at every reset: drift, tilt and
 whether it stayed put. Check it when a scene looks wrong from the first frame.
@@ -501,7 +501,7 @@ is in [docs/REFERENCE_RUN.md](docs/REFERENCE_RUN.md).
 |---|---|
 | `--rescore` | Re-run the task specs on the npz files instead of reading `*_score.json` |
 | `--scenes-file NAME` | Scene list that defines full coverage (default `droid_benchmark`; `''` for none) |
-| `--min-episodes N` | Fewer episodes in a scene marks the summary provisional (default 4) |
+| `--min-episodes N` | Fewer episodes in a scene marks the summary provisional (default 6) |
 | `--setup LABEL` | Label for the `setup` column (default `<policy>/<run.name>`) |
 | `--scenes S [S ...]` | Restrict the visual diagnostics to these scenes |
 | `--viz`, `--video`, `--review`, `--gallery`, `--figures` | Visual diagnostics, as for `ra360 run` |

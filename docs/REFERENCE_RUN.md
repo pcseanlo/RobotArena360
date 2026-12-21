@@ -7,7 +7,7 @@
 -> `nyx_visual_profiles.sh` -> the evaluator). The table below is the effective parameter
 set after argparse last-wins resolution of the flags that chain emitted more than once.
 `tests/test_config_reference.py` asserts that the default config regenerates this command
-line for `gr00t`, except for the flags the evaluator has since retired (see
+line for `gr00t`, except for the episode count and the flags the evaluator has since retired (see
 [Changes since the reference run](#changes-since-the-reference-run)).
 
 Variants in the same run family: `gr00t-stock`, `molmoact2-stock`, `galaxea-stock`,
@@ -23,7 +23,7 @@ the completing job.
 | Robot | Franka Research 3 + Robotiq 2F-85, DROID exterior + wrist cameras |
 | Plant timing | `sim_dt` 4 ms, 4 substeps, decimation 5 -> 50 Hz (`--sim-timing-profile stable-1ms`) |
 | Executed policy actions | 1200 (`run.max_steps`) |
-| Episodes per scene | 4 (`run.episodes`) |
+| Episodes per scene | 4 (`run.episodes`; the benchmark now runs 6, as on the leaderboard) |
 | Reset pose | `generic-home` (built-in), not the recorded DROID frame |
 | Render cadence | `action` (render per policy action; physics stays at 50 Hz) |
 | Cluster | 1 node, 2x L40S, 32 CPUs, 256 GB, 48 h, preempt partition |

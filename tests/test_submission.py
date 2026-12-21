@@ -337,7 +337,10 @@ def hub(monkeypatch):
 
         def upload_folder(self, **kwargs):
             calls.append(kwargs)
-            return types.SimpleNamespace(pr_url="https://hub/pr/1", commit_url=None)
+            return types.SimpleNamespace(pr_url="https://hub/pr/1", pr_num=1, commit_url=None)
+
+        def change_discussion_status(self, repo_id, discussion_num, new_status, *, repo_type):
+            calls.append((repo_id, discussion_num, new_status, repo_type))
 
     monkeypatch.setattr("huggingface_hub.HfApi", FakeApi)
     real = submission.check_run
@@ -359,7 +362,8 @@ def test_submit_opens_a_pull_request_only_after_confirmation(run, hub, monkeypat
     assert cli.main(["submit", str(run.dir), *INFO]) == 1 and hub == []
     monkeypatch.setattr("builtins.input", lambda _: "yes")
     assert cli.main(["submit", str(run.dir), *INFO, "--repo", "org/data"]) == 0
-    (call,) = hub
+    call, status = hub
+    assert status == ("org/data", 1, "open", "dataset")  # not left as a draft
     assert call["create_pr"] is True and call["repo_id"] == "org/data" and call["repo_type"] == "dataset"
     assert call["path_in_repo"].startswith("submissions/lab-my-vla-")
     assert "https://hub/pr/1" in capsys.readouterr().out

@@ -590,8 +590,9 @@ def upload(package: str | os.PathLike, repo: str, policy: Mapping) -> str:
 
     slug = re.sub(r"[^a-z0-9]+", "-", f"{policy['organization']}-{policy['name']}".lower()).strip("-") or "policy"
     folder = f"submissions/{slug}-{_dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    api = HfApi()
     try:
-        commit = HfApi().upload_folder(
+        commit = api.upload_folder(
             repo_id=repo, repo_type="dataset", folder_path=str(package), path_in_repo=folder, create_pr=True,
             commit_message=f"Submit {policy['name']} ({policy['organization']})",
             commit_description=(Path(package) / "leaderboard.md").read_text(encoding="utf-8"),
@@ -600,4 +601,8 @@ def upload(package: str | os.PathLike, repo: str, policy: Mapping) -> str:
         raise SubmissionError(f"the submissions dataset {repo} does not exist or is not open yet") from exc
     except HfHubHTTPError as exc:
         raise SubmissionError(f"upload to {repo} failed: {exc}") from exc
+    try:  # an upload opens its pull request as a draft
+        api.change_discussion_status(repo, commit.pr_num, "open", repo_type="dataset")
+    except HfHubHTTPError:
+        pass  # the submission is there; a reviewer can still open it
     return commit.pr_url or commit.commit_url

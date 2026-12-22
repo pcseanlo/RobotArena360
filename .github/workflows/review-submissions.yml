@@ -1,0 +1,51 @@
+# Checks new leaderboard submissions on Hugging Face and comments the result on their pull request
+# (robotarena360/submission_bot.py; setup in docs/SUBMITTING.md). Does nothing until the repository
+# secret SUBMISSIONS_HF_TOKEN exists.
+name: Review submissions
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to check again (empty = all that are new)
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-submissions
+
+jobs:
+  review:
+    if: github.repository == 'pcseanlo/RobotArena360'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - id: token
+        env:
+          HF_TOKEN: ${{ secrets.SUBMISSIONS_HF_TOKEN }}
+        run: |
+          if [ -n "$HF_TOKEN" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The review bot is off: the secret SUBMISSIONS_HF_TOKEN is not set."
+          fi
+      - if: steps.token.outputs.found
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the check looks up the commit a run was made with
+          persist-credentials: false
+      - if: steps.token.outputs.found
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - if: steps.token.outputs.found
+        run: pip install numpy==2.3.5 pyyaml==6.0.5 huggingface_hub==2.4.0
+      - if: steps.token.outputs.found
+        env:
+          HF_TOKEN: ${{ secrets.SUBMISSIONS_HF_TOKEN }}
+          PR: ${{ inputs.pr }}
+        run: python -m robotarena360.submission_bot ${PR:+--pr "$PR"}

@@ -258,6 +258,11 @@ def test_pickled_objects_are_never_loaded(run, assets):
         Episode.from_npz(run.npz[0])
 
 
+def test_a_file_that_would_fill_the_memory_is_not_loaded(run, assets, monkeypatch):
+    monkeypatch.setattr(submission, "MAX_UNPACKED_BYTES", 1000)
+    assert "unreadable (unpacks to" in _errors(run.check(assets))
+
+
 # ------------------------------------------------------------------ packages
 
 
@@ -296,9 +301,22 @@ def test_verify_catches_edits(run, assets, tmp_path):
     errors = _errors(_verify(package, assets))
     assert "checksum mismatch: submission.json" in errors and "differ from the re-scored" in errors
 
+    path.write_text("[" * 100_000)
+    with pytest.raises(submission.SubmissionError, match="not a submission package"):
+        _verify(package, assets)
+    path.write_text(json.dumps(data))
+
     next(package.rglob("*droid7*.npz")).unlink()
     errors = _errors(_verify(package, assets))
     assert "do not match SHA256SUMS" in errors and "disclosed episode counts" in errors
+
+
+def test_verify_refuses_files_that_do_not_belong(run, assets, tmp_path):
+    package = run.package(assets, tmp_path / "package")
+    (package / "setup.py").write_text("print()")
+    with open(package / submission.CHECKSUMS, "a") as listed:
+        listed.write(f"{submission._sha256(package / 'setup.py')}  setup.py\n")
+    assert _errors(_verify(package, assets)) == "not part of a submission package: setup.py"
 
 
 def test_verify_finds_copied_trajectories(run, assets, tmp_path):

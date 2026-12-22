@@ -32,6 +32,10 @@ for you to type `yes`. To skip the questions, pass `--name`, `--organization`, `
 A run may be split over several jobs that share a `--run-name`. All parts must use the same commit,
 simulator versions and settings.
 
+After you submit, a bot repeats the checks and comments the result on your pull request, normally
+within an hour or two. If it finds errors, update the pull request, which is then checked again, or
+submit again and close the old one. A maintainer reviews submissions that pass.
+
 ## Rules
 
 - One policy, with the same checkpoint and settings for every scene.
@@ -98,3 +102,29 @@ trajectories that are identical to earlier ones, not slightly altered copies.
 
 Run it from a clean checkout: the benchmark settings and rubric it compares against are the ones in
 your checkout. Packages are untrusted input; trajectories are read with pickling disabled.
+
+### The review bot
+
+`.github/workflows/review-submissions.yml` runs `python -m robotarena360.submission_bot` every hour. It
+checks each open pull request once per commit and comments what `--verify` printed. It also refuses
+pull requests that do anything but add one folder under `submissions/`, and compares trajectories
+with those of accepted submissions and of open ones that passed. It never merges or closes anything.
+A pass does not replace the review: look at the notes, the videos and the policy details, and trust
+only comments from the bot's own account.
+
+To switch it on:
+
+1. Create a [fine-grained token](https://huggingface.co/settings/tokens/new?tokenType=fineGrained&displayName=ra360-review-bot&repos=dataset:pcseanlo/RobotArena360_Submissions&repoPermissions=repo.content.read&repoPermissions=discussion.write)
+   (the link fills in the form) for the submissions dataset only, with read access to its contents and
+   permission to interact with discussions. Do not give it write access to contents.
+2. Save it as the repository secret `SUBMISSIONS_HF_TOKEN` on GitHub (Settings > Secrets and variables >
+   Actions).
+3. Under Actions > Review submissions, choose *Run workflow*. Entering a pull request number checks it
+   again even if it was checked before.
+
+Without the secret the workflow does nothing. Comments appear under the account that owns the token.
+A check that cannot finish makes the workflow fail, and GitHub emails whoever last changed its
+schedule. GitHub pauses scheduled workflows in public repositories after 60 days without activity;
+the Actions page has a button to resume.
+
+To try it locally without posting: `python -m robotarena360.submission_bot --dry-run`.

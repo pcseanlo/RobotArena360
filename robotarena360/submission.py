@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,6 +61,10 @@ TRAJECTORY_KEYS = ("step", "env_dt", "policy_action_new", "arm_joint_qpos", "gri
 # Every reset puts the arm and the settled objects back in the same place.
 START_TOLERANCE_M = 1e-3
 START_TOLERANCE_RAD = 1e-3
+MAX_UNPACKED_BYTES = 200e6  # a trajectory unpacks to about 10 MB; a hostile one could fill the memory
+
+PACKAGE_FILES = re.compile(r"submission\.json|SHA256SUMS|episodes\.csv|summary\.json|leaderboard\.md|"
+                           r"run_manifest_\w+\.json|[^/]+/[^/]+_(sim_stats\.npz|main\.mp4)")
 
 _ABSOLUTE_PATH = re.compile(r"(?<![\w.:/])~?(?:/[^/\s\"',;]+)+/([^/\s\"',;]+)")
 
@@ -274,6 +279,10 @@ def _check_episode(path: Path, run_dir: Path, setup: str, assets_root: str, benc
     """Re-score one episode into ``report.rows``; returns what the cross-episode checks need."""
     ident, name = parse_episode_path(path), path.name
     try:
+        with zipfile.ZipFile(path) as archive:
+            unpacked = sum(member.file_size for member in archive.infolist())
+        if unpacked > MAX_UNPACKED_BYTES:
+            raise ValueError(f"unpacks to {unpacked / 1e6:.0f} MB")
         with np.load(path, allow_pickle=False) as npz:
             data = {k: npz[k] for k in npz.files}
     except Exception as exc:  # noqa: BLE001 - a damaged or hostile file is a finding, not a crash
@@ -539,13 +548,16 @@ def verify_package(package: str | os.PathLike, assets_root: str, *, accepted: st
         listed = dict(reversed(line.split("  ", 1))
                       for line in (package / CHECKSUMS).read_text(encoding="utf-8").splitlines())
         counts = {str(s): {k: int(c[k]) for k in ("recorded", "present", "submitted")} for s, c in counts.items()}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise SubmissionError(f"not a submission package: {package} ({exc!r})") from exc
 
     report = check_run(package, assets_root, counts=counts, **check_args)
     present = _package_files(package)
     if set(present) != set(listed):
         report.errors.append(f"files do not match {CHECKSUMS}: {_some(sorted(set(present) ^ set(listed)))}")
+    unexpected = [name for name in present if not PACKAGE_FILES.fullmatch(name)]
+    if unexpected:
+        report.errors.append(f"not part of a submission package: {_some(unexpected)}")
     damaged = [name for name in present if name in listed and _sha256(package / name) != listed[name]]
     if damaged:
         report.errors.append(f"checksum mismatch: {_some(damaged)}")

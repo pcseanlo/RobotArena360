@@ -12,7 +12,8 @@ packages:
   gs-nyx: 0.1.9
   gs-nyx-plugin: 0.1.10
 
-# provenance.scene_fingerprint of each scene in pcseanlo/RobotArena360_Assets at this revision.
+# provenance.scene_fingerprint of each scene in this Hugging Face dataset at this revision.
+assets_repo: pcseanlo/RobotArena360_Assets
 assets_revision: a00862e1b0dcb7883588eb010b28e75ada06feee
 scenes:
   droid2: 39ce3b0acee1d2a5812fa646bd522845721575d2ae96826e84e44a5d4aaaeb58

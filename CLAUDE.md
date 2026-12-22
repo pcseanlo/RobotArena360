@@ -35,6 +35,7 @@ deliberately not declared in `pyproject.toml`. After cloning: `git submodule upd
 |---|---|
 | `robotarena360/cli.py` | `ra360` entry point: `run`, `score`, `submit`, `show-config`, `list-scenes` |
 | `robotarena360/provenance.py`, `submission.py` | `run_manifest_*.json` written by `ra360 run`; `ra360 submit` (check, package, `--verify`, upload; see `docs/SUBMITTING.md`) |
+| `robotarena360/submission_bot.py` | Hourly review of submission pull requests (`.github/workflows/review-submissions.yml`); must run with numpy, pyyaml and huggingface_hub only |
 | `robotarena360/config.py` | YAML layering + YAML→argv translation (`POLICY_MODEL_NAMES`, `SECTION_PREFIXES`, `build_argv`) |
 | `robotarena360/evaluator.py` | The whole evaluation loop (~8k lines): argparse, scene build, `POLICY_REGISTRY`, `build_policy`, `build_action_obs_options`, rollout, recording |
 | `robotarena360/configs/` | Shipped YAML: `benchmark_default.yaml`, `policies/<name>.yaml`, `visual/*.yaml`, `scenes/droid_benchmark.yaml` (`configs/` at repo root is a symlink to it) |
